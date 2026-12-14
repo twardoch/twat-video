@@ -3,6 +3,7 @@
 ## Phase 1: Project Infrastructure & Core Setup
 
 ### 1.1 Rename and Restructure Project
+
 - [x] Update pyproject.toml from twat-video to font-organizer
 - [ ] Rename all source files and imports from twat_video to font_organizer
 - [ ] Update all test files to use new naming
@@ -11,6 +12,7 @@
 - [ ] Create initial CHANGELOG.md
 
 ### 1.2 Core Module Structure
+
 - [ ] Create src/font_organizer/core/__init__.py
 - [ ] Create src/font_organizer/core/font_info.py - Font metadata extraction
 - [ ] Create src/font_organizer/core/font_manager.py - Main font management logic
@@ -18,30 +20,35 @@
 - [ ] Create src/font_organizer/core/config.py - Configuration management
 
 ### 1.3 Detection Module
+
 - [ ] Create src/font_organizer/detection/__init__.py
 - [ ] Create src/font_organizer/detection/scanner.py - File system scanner
 - [ ] Create src/font_organizer/detection/font_detector.py - Font file validation
 - [ ] Create src/font_organizer/detection/duplicate_finder.py - Duplicate detection
 
 ### 1.4 Organization Module
+
 - [ ] Create src/font_organizer/organization/__init__.py
 - [ ] Create src/font_organizer/organization/categorizer.py - Font categorization logic
 - [ ] Create src/font_organizer/organization/organizer.py - File organization
 - [ ] Create src/font_organizer/organization/rules.py - Organization rule engine
 
 ### 1.5 Analysis Module
+
 - [ ] Create src/font_organizer/analysis/__init__.py
 - [ ] Create src/font_organizer/analysis/metrics.py - Font metrics extraction
 - [ ] Create src/font_organizer/analysis/reporter.py - Analysis report generation
 - [ ] Create src/font_organizer/analysis/visualizer.py - Data visualization
 
 ### 1.6 Subsetting Module
+
 - [ ] Create src/font_organizer/subsetting/__init__.py
 - [ ] Create src/font_organizer/subsetting/subsetter.py - Font subsetting logic
 - [ ] Create src/font_organizer/subsetting/character_sets.py - Predefined character sets
 - [ ] Create src/font_organizer/subsetting/optimizer.py - Font optimization
 
 ### 1.7 Utilities Module
+
 - [ ] Create src/font_organizer/utils/__init__.py
 - [ ] Create src/font_organizer/utils/file_utils.py - File operations
 - [ ] Create src/font_organizer/utils/font_utils.py - Font-specific utilities
@@ -51,6 +58,7 @@
 ## Phase 2: Core Functionality Implementation
 
 ### 2.1 Font Information Extraction
+
 - [ ] Implement FontInfo dataclass with comprehensive metadata
 - [ ] Extract font family, subfamily, weight, style information
 - [ ] Extract character coverage and language support
@@ -58,6 +66,7 @@
 - [ ] Handle various font formats (TTF, OTF, WOFF, WOFF2, etc.)
 
 ### 2.2 Font Detection and Scanning
+
 - [ ] Implement recursive directory scanner with pattern matching
 - [ ] Add support for system font directories detection
 - [ ] Implement font validation and format detection
@@ -65,6 +74,7 @@
 - [ ] Add progress reporting for large scans
 
 ### 2.3 Font Organization Engine
+
 - [ ] Implement rule-based organization system
 - [ ] Create predefined organization schemes (by family, by style, by weight)
 - [ ] Add custom rule creation capability
@@ -72,6 +82,7 @@
 - [ ] Add dry-run mode for preview
 
 ### 2.4 Font Analysis Tools
+
 - [ ] Implement comprehensive font metrics extraction
 - [ ] Create font collection statistics generator
 - [ ] Add character coverage analysis
@@ -79,6 +90,7 @@
 - [ ] Generate HTML/PDF analysis reports
 
 ### 2.5 Font Subsetting Engine
+
 - [ ] Implement character-based subsetting
 - [ ] Add Unicode range subsetting
 - [ ] Create language-specific subset presets
@@ -88,6 +100,7 @@
 ## Phase 3: CLI Development
 
 ### 3.1 Fire-based CLI Framework
+
 - [ ] Replace Click with Fire for more intuitive CLI
 - [ ] Implement main CLI entry point with subcommands
 - [ ] Add rich console output with progress bars
@@ -95,6 +108,7 @@
 - [ ] Add CLI configuration file support
 
 ### 3.2 CLI Commands Implementation
+
 - [ ] Implement font-organizer scan command
 - [ ] Implement font-organizer organize command
 - [ ] Implement font-organizer analyze command
@@ -104,6 +118,7 @@
 - [ ] Implement font-organizer config command
 
 ### 3.3 CLI Features
+
 - [ ] Add verbose and quiet modes
 - [ ] Implement JSON output for automation
 - [ ] Add batch processing from file lists
@@ -113,6 +128,7 @@
 ## Phase 4: Testing Strategy
 
 ### 4.1 Unit Tests
+
 - [ ] Test font info extraction with various font formats
 - [ ] Test scanner with mock file systems
 - [ ] Test organization rules and categorization
@@ -120,6 +136,7 @@
 - [ ] Test duplicate detection algorithms
 
 ### 4.2 Integration Tests
+
 - [ ] Test full scan-organize workflow
 - [ ] Test font analysis report generation
 - [ ] Test batch operations
@@ -127,12 +144,14 @@
 - [ ] Test configuration management
 
 ### 4.3 Performance Tests
+
 - [ ] Benchmark large directory scanning
 - [ ] Test memory usage with large fonts
 - [ ] Benchmark subsetting operations
 - [ ] Test concurrent processing performance
 
 ### 4.4 Test Infrastructure
+
 - [ ] Create test font fixtures
 - [ ] Implement test data generators
 - [ ] Add property-based testing with Hypothesis
@@ -142,6 +161,7 @@
 ## Phase 5: Documentation
 
 ### 5.1 User Documentation
+
 - [ ] Write comprehensive README with examples
 - [ ] Create getting started guide
 - [ ] Document all CLI commands with examples
@@ -149,6 +169,7 @@
 - [ ] Create troubleshooting guide
 
 ### 5.2 API Documentation
+
 - [ ] Add comprehensive docstrings to all modules
 - [ ] Generate API reference with mkdocstrings
 - [ ] Create code examples for common use cases
@@ -156,6 +177,7 @@
 - [ ] Add architecture overview diagrams
 
 ### 5.3 MkDocs Site
+
 - [ ] Create documentation structure in src_docs
 - [ ] Write installation guide
 - [ ] Write quickstart tutorial
@@ -165,6 +187,7 @@
 ## Phase 6: Advanced Features
 
 ### 6.1 Database Integration
+
 - [ ] Design SQLite schema for font metadata
 - [ ] Implement database caching layer
 - [ ] Add font collection management
@@ -172,6 +195,7 @@
 - [ ] Add backup/restore functionality
 
 ### 6.2 Export Capabilities
+
 - [ ] Export font lists to CSV/Excel
 - [ ] Generate font specimen sheets
 - [ ] Create web font packages
@@ -179,6 +203,7 @@
 - [ ] Add font catalog generation
 
 ### 6.3 Plugin System
+
 - [ ] Design plugin architecture
 - [ ] Create plugin loader mechanism
 - [ ] Implement plugin API
@@ -188,6 +213,7 @@
 ## Phase 7: Quality Assurance
 
 ### 7.1 Code Quality
+
 - [ ] Achieve 90%+ test coverage
 - [ ] Fix all type checking issues
 - [ ] Ensure all linting passes
@@ -195,6 +221,7 @@
 - [ ] Implement code complexity limits
 
 ### 7.2 Performance Optimization
+
 - [ ] Profile and optimize hot paths
 - [ ] Implement lazy loading strategies
 - [ ] Add caching where beneficial
@@ -202,6 +229,7 @@
 - [ ] Add performance regression tests
 
 ### 7.3 Error Handling
+
 - [ ] Implement comprehensive error messages
 - [ ] Add error recovery mechanisms
 - [ ] Create error reporting system
@@ -211,6 +239,7 @@
 ## Phase 8: Release Preparation
 
 ### 8.1 Documentation Finalization
+
 - [ ] Review and update all documentation
 - [ ] Create release notes template
 - [ ] Add contribution guidelines
@@ -218,6 +247,7 @@
 - [ ] Add code of conduct
 
 ### 8.2 CI/CD Enhancement
+
 - [ ] Add automated dependency updates
 - [ ] Implement automated changelog generation
 - [ ] Add release candidate workflows
@@ -225,6 +255,7 @@
 - [ ] Add distribution testing
 
 ### 8.3 Distribution
+
 - [ ] Prepare PyPI release
 - [ ] Create standalone executables
 - [ ] Add Homebrew formula

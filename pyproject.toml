@@ -7,10 +7,10 @@
 # Specifies the build backend and its requirements for building the package
 [build-system]
 requires = [
-    "hatchling>=1.27.0",     # Core build backend for Hatch
-    "hatch-vcs>=0.4.0",      # Version Control System plugin for Hatch
+  "hatchling>=1.27.0", # Core build backend for Hatch
+  "hatch-vcs>=0.4.0",  # Version Control System plugin for Hatch
 ]
-build-backend = "hatchling.build"  # Use Hatchling as the build backend
+build-backend = "hatchling.build" # Use Hatchling as the build backend
 
 # Wheel build configuration
 # Specifies which packages to include in the wheel distribution
@@ -22,31 +22,28 @@ packages = ["src/twat_video"]
 # Comprehensive project description, requirements, and compatibility information
 [project]
 name = "twat-video"
-dynamic = ["version"]  # Version is determined dynamically from VCS
+dynamic = ["version"] # Version is determined dynamically from VCS
 description = "Video processing helpers for the twat plugin ecosystem"
 readme = "README.md"
-requires-python = ">=3.10"  # Minimum Python version required
+requires-python = ">=3.10" # Minimum Python version required
 license = "MIT"
 keywords = ["video", "ffmpeg", "media", "twat-plugin"]
 classifiers = [
-    "Development Status :: 4 - Beta",
-    "Programming Language :: Python",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: Implementation :: CPython",
-    "Programming Language :: Python :: Implementation :: PyPy",
-    "Topic :: Multimedia :: Video",
-    "Topic :: Utilities",
+  "Development Status :: 4 - Beta",
+  "Programming Language :: Python",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: Implementation :: CPython",
+  "Programming Language :: Python :: Implementation :: PyPy",
+  "Topic :: Multimedia :: Video",
+  "Topic :: Utilities",
 ]
 
 # Runtime Dependencies
 # -------------------
 # External packages required for the project to function
-dependencies = [
-    "twat>=1.8.1",
-    "fire>=0.5.0",
-]
+dependencies = ["twat>=1.8.1", "fire>=0.5.0"]
 
 
 [[project.authors]]
@@ -60,25 +57,23 @@ Issues = "https://github.com/twardoch/twat-video/issues"
 Source = "https://github.com/twardoch/twat-video"
 
 [project.scripts]
-twat-video                    = "twat_video.__main__:main"
-twat-video-version            = "twat_video.__main__:cmd_version"
-twat-video-crop-scale         = "twat_video.__main__:cmd_crop_scale"
-twat-video-fps                = "twat_video.__main__:cmd_fps"
-twat-video-split              = "twat_video.__main__:cmd_split"
-twat-video-reverse            = "twat_video.__main__:cmd_reverse"
-twat-video-import-audio       = "twat_video.__main__:cmd_import_audio"
-twat-video-extract-subtitles  = "twat_video.__main__:cmd_extract_subtitles"
-twat-video-ken-burns          = "twat_video.__main__:cmd_ken_burns"
-twat-video-grain              = "twat_video.__main__:cmd_grain"
-twat-video-reverb             = "twat_video.__main__:cmd_reverb"
-twat-video-concat             = "twat_video.__main__:cmd_concat"
-twat-video-probe              = "twat_video.__main__:cmd_probe"
-twat-video-genai              = "twat_video.__main__:cmd_genai"
+twat-video = "twat_video.__main__:main"
+twat-video-version = "twat_video.__main__:cmd_version"
+twat-video-crop-scale = "twat_video.__main__:cmd_crop_scale"
+twat-video-fps = "twat_video.__main__:cmd_fps"
+twat-video-split = "twat_video.__main__:cmd_split"
+twat-video-reverse = "twat_video.__main__:cmd_reverse"
+twat-video-import-audio = "twat_video.__main__:cmd_import_audio"
+twat-video-extract-subtitles = "twat_video.__main__:cmd_extract_subtitles"
+twat-video-ken-burns = "twat_video.__main__:cmd_ken_burns"
+twat-video-grain = "twat_video.__main__:cmd_grain"
+twat-video-reverb = "twat_video.__main__:cmd_reverb"
+twat-video-concat = "twat_video.__main__:cmd_concat"
+twat-video-probe = "twat_video.__main__:cmd_probe"
+twat-video-genai = "twat_video.__main__:cmd_genai"
 
 [project.entry-points."twat.plugins"]
 video = "twat_video"
-
-
 
 
 [tool.hatch.version]
@@ -90,14 +85,13 @@ source = "vcs"
 version-file = "src/twat_video/__version__.py"
 
 
-
 [tool.hatch.envs.default]
 dependencies = [
-    "pytest",
-    "pytest-cov",
-    "mypy>=1.0.0",
-    "ruff>=0.1.0",
-    "uv>=0.1.17", # Added uv
+  "pytest",
+  "pytest-cov",
+  "mypy>=1.0.0",
+  "ruff>=0.1.0",
+  "uv>=0.1.17",  # Added uv
 ]
 
 
@@ -110,7 +104,10 @@ type-check = "uv run mypy src/twat_video tests"
 # For linting, ruff is typically installed into the environment by Hatch.
 # If Hatch places binaries in a way that `uv run` is beneficial, use it. Otherwise, direct call is fine.
 # Assuming direct call is fine after Hatch setup for these.
-lint = ["uv run ruff check src/twat_video tests", "uv run ruff format --check src/twat_video tests"]
+lint = [
+  "uv run ruff check src/twat_video tests",
+  "uv run ruff format --check src/twat_video tests",
+]
 format = "uv run ruff format src/twat_video tests" # Added explicit format script
 # Script to install/update tools using uv
 tools-install = "uv pip install --upgrade pytest pytest-cov mypy ruff"
@@ -123,15 +120,18 @@ python = ["3.10", "3.11", "3.12"]
 [tool.hatch.envs.lint]
 detached = true
 dependencies = [
-    "mypy>=1.0.0",
-    "ruff>=0.1.0",
-    "uv>=0.1.17", # Added uv
+  "mypy>=1.0.0",
+  "ruff>=0.1.0",
+  "uv>=0.1.17",  # Added uv
 ]
 
 
 [tool.hatch.envs.lint.scripts]
 typing = "uv run mypy --install-types --non-interactive {args:src/twat_video tests}"
-style = ["uv run ruff check {args:.}", "uv run ruff format --check {args:.}"] # Added --check
+style = [
+  "uv run ruff check {args:.}",
+  "uv run ruff format --check {args:.}",
+] # Added --check
 fmt = ["uv run ruff format {args:.}", "uv run ruff check --fix {args:.}"]
 all = ["style", "typing"]
 # Script to install/update linting tools using uv
@@ -142,36 +142,36 @@ tools-install-lint = "uv pip install --upgrade mypy ruff"
 target-version = "py310"
 line-length = 88
 lint.extend-select = [
-    "A",
-    "ARG",
-    "B",
-    "C",
-    "DTZ",
-    "E",
-    "EM",
-    "F",
-    "FBT",
-    "I",
-    "ICN",
-    "ISC",
-    "N",
-    "PLC",
-    "PLE",
-    "PLR",
-    "PLW",
-    "Q",
-    "RUF",
-    "S",
-    "T",
-    "TID",
-    "UP",
-    "W",
-    "YTT",
+  "A",
+  "ARG",
+  "B",
+  "C",
+  "DTZ",
+  "E",
+  "EM",
+  "F",
+  "FBT",
+  "I",
+  "ICN",
+  "ISC",
+  "N",
+  "PLC",
+  "PLE",
+  "PLR",
+  "PLW",
+  "Q",
+  "RUF",
+  "S",
+  "T",
+  "TID",
+  "UP",
+  "W",
+  "YTT",
 ]
 lint.ignore = [
-    "ARG001", # Unused function argument
-    "E501",   # Line too long
-    "I001",
+  "ARG001", # Unused function argument
+  "E501",   # Line too long
+  "I001",
 ]
 
 [tool.ruff.lint.isort]
@@ -182,9 +182,9 @@ ban-relative-imports = "all"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*" = [
-    "PLR2004",  # Allow magic values in tests for readability
-    "S101",     # Allow assertions in tests
-    "TID252"    # Allow relative imports in tests for convenience
+  "PLR2004", # Allow magic values in tests for readability
+  "S101",    # Allow assertions in tests
+  "TID252",  # Allow relative imports in tests for convenience
 ]
 
 
@@ -207,9 +207,7 @@ warn_unreachable = true
 source_pkgs = ["twat_video", "tests"]
 branch = true
 parallel = true
-omit = [
-    "src/twat_video/__about__.py",
-]
+omit = ["src/twat_video/__about__.py"]
 
 
 [tool.coverage.paths]
@@ -218,61 +216,50 @@ tests = ["tests", "*/twat-video/tests"]
 
 
 [tool.coverage.report]
-exclude_lines = [
-    "no cov",
-    "if __name__ == .__main__.:",
-    "if TYPE_CHECKING:",
-]
+exclude_lines = ["no cov", "if __name__ == .__main__.:", "if TYPE_CHECKING:"]
 
 [project.optional-dependencies]
 test = [
-    "pytest>=7.0.0",
-    "pytest-cov>=4.0.0",
-    "pytest-xdist>=3.5.0",  # For parallel test execution
-    "pytest-benchmark[histogram]>=4.0.0",  # For performance testing
+  "pytest>=7.0.0",
+  "pytest-cov>=4.0.0",
+  "pytest-xdist>=3.5.0",                # For parallel test execution
+  "pytest-benchmark[histogram]>=4.0.0", # For performance testing
 ]
 
-dev = [
-    "pre-commit>=3.6.0",
-    "ruff>=0.1.0",
-    "mypy>=1.0.0",
-]
+dev = ["pre-commit>=3.6.0", "ruff>=0.1.0", "mypy>=1.0.0"]
 
 docs = [
-    "mkdocs>=1.6.1",
-    "mkdocs-material>=9.5.56",
-    "mkdocstrings[python]>=0.28.0",
-    "pymdown-extensions>=10.14",
+  "mkdocs>=1.6.1",
+  "mkdocs-material>=9.5.56",
+  "mkdocstrings[python]>=0.28.0",
+  "pymdown-extensions>=10.14",
 ]
 
 build = [
-    "build>=0.10.0",
-    "hatchling>=1.27.0",
-    "hatch-vcs>=0.4.0",
-    "twine>=4.0.0",
+  "build>=0.10.0",
+  "hatchling>=1.27.0",
+  "hatch-vcs>=0.4.0",
+  "twine>=4.0.0",
 ]
 
-binary = [
-    "pyinstaller>=6.0.0",
-    "cx-freeze>=6.15.0",
-]
+binary = ["pyinstaller>=6.0.0", "cx-freeze>=6.15.0"]
 
 all = [
-    "pytest>=7.0.0",
-    "pytest-cov>=4.0.0",
-    "pytest-xdist>=3.5.0",
-    "pytest-benchmark[histogram]>=4.0.0",
-    "pre-commit>=3.6.0",
-    "ruff>=0.1.0",
-    "mypy>=1.0.0",
-    "mkdocs>=1.6.1",
-    "mkdocs-material>=9.5.56",
-    "mkdocstrings[python]>=0.28.0",
-    "pymdown-extensions>=10.14",
-    "build>=0.10.0",
-    "hatchling>=1.27.0",
-    "hatch-vcs>=0.4.0",
-    "twine>=4.0.0",
+  "pytest>=7.0.0",
+  "pytest-cov>=4.0.0",
+  "pytest-xdist>=3.5.0",
+  "pytest-benchmark[histogram]>=4.0.0",
+  "pre-commit>=3.6.0",
+  "ruff>=0.1.0",
+  "mypy>=1.0.0",
+  "mkdocs>=1.6.1",
+  "mkdocs-material>=9.5.56",
+  "mkdocstrings[python]>=0.28.0",
+  "pymdown-extensions>=10.14",
+  "build>=0.10.0",
+  "hatchling>=1.27.0",
+  "hatch-vcs>=0.4.0",
+  "twine>=4.0.0",
 ]
 [tool.hatch.envs.test]
 dependencies = [".[test]"]
@@ -299,12 +286,12 @@ histogram = true
 storage = "file"
 save-data = true
 compare = [
-    "min",    # Minimum time
-    "max",    # Maximum time
-    "mean",   # Mean time
-    "stddev", # Standard deviation
-    "median", # Median time
-    "iqr",    # Inter-quartile range
-    "ops",    # Operations per second
-    "rounds", # Number of rounds
+  "min",    # Minimum time
+  "max",    # Maximum time
+  "mean",   # Mean time
+  "stddev", # Standard deviation
+  "median", # Median time
+  "iqr",    # Inter-quartile range
+  "ops",    # Operations per second
+  "rounds", # Number of rounds
 ]

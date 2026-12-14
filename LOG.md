@@ -39,4 +39,4 @@ Initial release of the twat-video package.
 - Repository initialization
 - Basic project structure setup
 
-[v0.0.1]: https://github.com/twardoch/twat-video/releases/tag/v0.0.1 
+[v0.0.1]: https://github.com/twardoch/twat-video/releases/tag/v0.0.1

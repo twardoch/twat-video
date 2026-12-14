@@ -23,8 +23,4 @@ repos:
         args: [--install-types, --non-interactive, --ignore-missing-imports]
         # You might need to specify `files` or `types` if it tries to check too many things
         # Or configure mypy via pyproject.toml to include/exclude files
-        additional_dependencies: [
-          # Add any type stubs or plugins mypy needs, e.g.
-          # "types-requests",
-          # "pydantic" (if you use pydantic and its mypy plugin)
-        ]
+        additional_dependencies: []

@@ -14,7 +14,10 @@ from twat_video.__main__ import COMMANDS
 # Ensure subprocesses find the development version of twat_video from src/,
 # not an older system-installed copy.
 _SRC = str(Path(__file__).resolve().parents[1] / "src")
-_ENV = {**os.environ, "PYTHONPATH": _SRC + os.pathsep + os.environ.get("PYTHONPATH", "")}
+_ENV = {
+    **os.environ,
+    "PYTHONPATH": _SRC + os.pathsep + os.environ.get("PYTHONPATH", ""),
+}
 
 
 def _run(*args: str) -> subprocess.CompletedProcess[str]:

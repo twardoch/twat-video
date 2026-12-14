@@ -74,21 +74,21 @@ python -m twat_video probe video.mp4
 
 ## Available commands
 
-| Command | Description |
-|---|---|
-| `version` | Print installed version |
-| `crop-scale` | Crop and/or scale video |
-| `fps` | Change frame rate |
-| `split` | Extract a time segment |
-| `reverse` | Reverse frames (and optionally audio) |
-| `import-audio` | Replace/import audio track |
-| `extract-subtitles` | Extract subtitle stream to SRT |
-| `ken-burns` | Pan/zoom slideshow from still image |
-| `grain` | Add film grain |
-| `reverb` | Add audio reverb |
-| `concat` | Concatenate clips in order |
-| `probe` | Show ffprobe metadata |
-| `genai` | Generate video via twat_genai (optional) |
+| Command             | Description                              |
+| ------------------- | ---------------------------------------- |
+| `version`           | Print installed version                  |
+| `crop-scale`        | Crop and/or scale video                  |
+| `fps`               | Change frame rate                        |
+| `split`             | Extract a time segment                   |
+| `reverse`           | Reverse frames (and optionally audio)    |
+| `import-audio`      | Replace/import audio track               |
+| `extract-subtitles` | Extract subtitle stream to SRT           |
+| `ken-burns`         | Pan/zoom slideshow from still image      |
+| `grain`             | Add film grain                           |
+| `reverb`            | Add audio reverb                         |
+| `concat`            | Concatenate clips in order               |
+| `probe`             | Show ffprobe metadata                    |
+| `genai`             | Generate video via twat_genai (optional) |
 
 ## AI video boundary
 

@@ -5,16 +5,19 @@ This guide covers the development workflow, tools, and practices for the twat-vi
 ## Quick Start
 
 1. **Set up development environment:**
+
    ```bash
    ./scripts/dev.sh setup
    ```
 
-2. **Run tests:**
+1. **Run tests:**
+
    ```bash
    ./scripts/test.sh
    ```
 
-3. **Build the project:**
+1. **Build the project:**
+
    ```bash
    ./scripts/build.sh
    ```
@@ -47,6 +50,7 @@ twat-video/
 ## Development Scripts
 
 ### `./scripts/dev.sh`
+
 Development helper script with multiple commands:
 
 - `setup` - Set up development environment
@@ -58,7 +62,9 @@ Development helper script with multiple commands:
 - `version` - Show version information
 
 ### `./scripts/test.sh`
+
 Comprehensive test runner that:
+
 - Runs linting (Ruff)
 - Checks code formatting
 - Runs type checking (MyPy)
@@ -66,21 +72,27 @@ Comprehensive test runner that:
 - Generates coverage reports
 
 ### `./scripts/build.sh`
+
 Build script that:
+
 - Cleans previous builds
 - Installs build dependencies
 - Creates wheel and source distributions
 - Validates built packages
 
 ### `./scripts/build-binary.sh`
+
 Binary build script that:
+
 - Builds standalone executables using PyInstaller
 - Supports multiple platforms
 - Creates single-file executables
 - Tests built binaries
 
 ### `./scripts/release.sh`
+
 Release script that:
+
 - Validates git state
 - Runs comprehensive tests
 - Creates git tags
@@ -91,18 +103,21 @@ Release script that:
 ### Test Categories
 
 1. **Unit Tests** (`test_twat_video.py`)
+
    - Core functionality testing
    - Configuration handling
    - Data processing logic
    - Error handling
 
-2. **CLI Tests** (`test_cli.py`)
+1. **CLI Tests** (`test_cli.py`)
+
    - Command-line interface
    - Argument parsing
    - Error handling
    - Integration with core functionality
 
-3. **Integration Tests** (`test_integration.py`)
+1. **Integration Tests** (`test_integration.py`)
+
    - End-to-end workflows
    - Cross-module integration
    - Performance testing
@@ -172,14 +187,16 @@ Standalone executables are built using:
 ### GitHub Actions Workflows
 
 1. **Push Workflow** (`.github/workflows/push.yml`)
+
    - Triggered on push/PR to main
    - Runs quality checks (linting, formatting, type checking)
    - Executes tests across multiple Python versions and platforms
    - Builds distributions and binaries
    - Uploads artifacts
 
-2. **Release Workflow** (`.github/workflows/release.yml`)
-   - Triggered on git tags (v*)
+1. **Release Workflow** (`.github/workflows/release.yml`)
+
+   - Triggered on git tags (v\*)
    - Builds Python packages
    - Creates multiplatform binaries
    - Publishes to PyPI
@@ -204,18 +221,21 @@ The project follows semantic versioning (semver):
 ### Creating a Release
 
 1. **Ensure clean state:**
+
    ```bash
    git status  # Should be clean
    git checkout main
    git pull origin main
    ```
 
-2. **Run release script:**
+1. **Run release script:**
+
    ```bash
    ./scripts/release.sh 1.0.0  # Replace with desired version
    ```
 
-3. **Monitor automation:**
+1. **Monitor automation:**
+
    - GitHub Actions will automatically build and publish
    - Check the Actions tab for progress
    - Verify PyPI publication
@@ -240,36 +260,42 @@ twine upload dist/*
 ### Contributing
 
 1. **Fork and clone:**
+
    ```bash
    git clone https://github.com/YOUR_USERNAME/twat-video.git
    cd twat-video
    ```
 
-2. **Set up environment:**
+1. **Set up environment:**
+
    ```bash
    ./scripts/dev.sh setup
    ```
 
-3. **Create feature branch:**
+1. **Create feature branch:**
+
    ```bash
    git checkout -b feature/your-feature
    ```
 
-4. **Develop and test:**
+1. **Develop and test:**
+
    ```bash
    # Make your changes
    ./scripts/dev.sh format  # Format code
    ./scripts/dev.sh test    # Run tests
    ```
 
-5. **Commit and push:**
+1. **Commit and push:**
+
    ```bash
    git add .
    git commit -m "Add your feature"
    git push origin feature/your-feature
    ```
 
-6. **Create pull request:**
+1. **Create pull request:**
+
    - Open PR on GitHub
    - Wait for CI checks
    - Address review feedback
@@ -288,9 +314,9 @@ twine upload dist/*
 ### Common Issues
 
 1. **Import errors**: Ensure package is installed in development mode
-2. **Test failures**: Check if dependencies are up to date
-3. **Build failures**: Verify build tools are installed
-4. **Binary issues**: Check PyInstaller compatibility
+1. **Test failures**: Check if dependencies are up to date
+1. **Build failures**: Verify build tools are installed
+1. **Binary issues**: Check PyInstaller compatibility
 
 ### Debug Tips
 

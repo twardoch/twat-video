@@ -1,5 +1,4 @@
 # this_file: mkdocs.yml
-
 site_name: twat-video
 site_description: Video processing helpers and AI video adapters for the twat plugin ecosystem
 site_url: https://twardoch.github.io/twat-video
@@ -7,7 +6,6 @@ repo_url: https://github.com/twardoch/twat-video
 repo_name: twardoch/twat-video
 docs_dir: src_docs
 site_dir: docs
-
 theme:
   name: material
   palette:
@@ -35,7 +33,6 @@ theme:
     - search.highlight
     - content.code.copy
     - content.code.annotate
-
 plugins:
   - search
   - mkdocstrings:
@@ -47,12 +44,11 @@ plugins:
             show_root_heading: true
             show_if_no_docstring: true
             show_signature_annotations: true
-            show_symbol_type_in_heading: true
+            show_symbol_type_heading: true
             separate_signature: true
             group_by_category: true
             merge_init_into_class: true
             show_submodules: false
-
 markdown_extensions:
   - pymdownx.highlight:
       anchor_linenums: true
@@ -69,13 +65,11 @@ markdown_extensions:
       permalink: true
   - attr_list
   - md_in_html
-
 nav:
   - Home: index.md
   - API Reference:
       - Overview: api.md
   - Changelog: changelog.md
-
 extra:
   social:
     - icon: fontawesome/brands/github

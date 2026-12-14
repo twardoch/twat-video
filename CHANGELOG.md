@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+
 - `pyproject.toml`: corrected `all` optional-dependency group — entries were mistakenly
   referencing extras group names (`test`, `dev`, etc.) as PyPI package names, causing
   `uv` dependency resolution to fail.
@@ -18,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   system-installed copy.
 
 ### Changed
+
 - `README.md`: rewritten to describe `twat-video` video utilities; removed obsolete
   font-organizer preservation note.
 - `mkdocs.yml`: corrected site name, URLs, and nav structure from font-organizer to
@@ -29,18 +31,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [2.7.6] - 2026-05-01
 
 ### Added
+
 - Full Fire CLI with per-leaf entry-points for every operation.
 - `dry_run=True` mode across all operations — returns constructed command without
   invoking ffmpeg, enabling tests without media binaries.
 - `COMMANDS` dict in `__main__` as single source of truth for the CLI surface.
 
 ### Changed
+
 - Package reoriented from font-organizer prototype to video utilities under the twat
   plugin ecosystem.
 
 ## [2.7.0] - 2025-12-01
 
 ### Added
+
 - Initial `twat_video` package structure with `src/` layout.
 - `ffmpeg.py`: `run_command`, `run_ffmpeg`, `ffprobe_json`, `CommandResult`.
 - `operations.py`: `crop_scale`, `change_fps`, `split_segment`, `reverse_video`,
@@ -51,6 +56,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MkDocs Material documentation scaffold.
 - CI workflow for linting (ruff), type-checking (mypy), and multi-platform tests.
 
-[Unreleased]: https://github.com/twardoch/twat-video/compare/v2.7.6...HEAD
-[2.7.6]: https://github.com/twardoch/twat-video/compare/v2.7.0...v2.7.6
 [2.7.0]: https://github.com/twardoch/twat-video/releases/tag/v2.7.0
+[2.7.6]: https://github.com/twardoch/twat-video/compare/v2.7.0...v2.7.6
+[unreleased]: https://github.com/twardoch/twat-video/compare/v2.7.6...HEAD

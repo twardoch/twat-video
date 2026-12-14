@@ -54,17 +54,20 @@ pip install "twat-video[all]"
 ### From Source
 
 1. Clone the repository:
+
    ```bash
    git clone https://github.com/twardoch/twat-video.git
    cd twat-video
    ```
 
-2. Install development dependencies:
+1. Install development dependencies:
+
    ```bash
    pip install -e ".[dev,test]"
    ```
 
-3. Run tests to verify installation:
+1. Run tests to verify installation:
+
    ```bash
    pytest
    ```
@@ -75,12 +78,14 @@ Binary distributions are available for each release and don't require Python to 
 
 1. Download the appropriate binary from the [releases page](https://github.com/twardoch/twat-video/releases)
 
-2. Make it executable (Linux/macOS):
+1. Make it executable (Linux/macOS):
+
    ```bash
    chmod +x twat-video-linux-x64  # or twat-video-macos-x64
    ```
 
-3. Optionally, move to a directory in your PATH:
+1. Optionally, move to a directory in your PATH:
+
    ```bash
    sudo mv twat-video-linux-x64 /usr/local/bin/twat-video
    ```
@@ -90,22 +95,26 @@ Binary distributions are available for each release and don't require Python to 
 For contributors and developers:
 
 1. Clone the repository:
+
    ```bash
    git clone https://github.com/twardoch/twat-video.git
    cd twat-video
    ```
 
-2. Set up development environment:
+1. Set up development environment:
+
    ```bash
    ./scripts/dev.sh setup
    ```
 
-3. Run the test suite:
+1. Run the test suite:
+
    ```bash
    ./scripts/test.sh
    ```
 
-4. Build the package:
+1. Build the package:
+
    ```bash
    ./scripts/build.sh
    ```
@@ -188,6 +197,7 @@ main()
 #### ImportError: No module named 'twat_video'
 
 **Solution**: Make sure the package is installed:
+
 ```bash
 pip install twat-video
 ```
@@ -195,6 +205,7 @@ pip install twat-video
 #### Permission denied (Binary)
 
 **Solution**: Make the binary executable:
+
 ```bash
 chmod +x twat-video-linux-x64
 ```
@@ -202,6 +213,7 @@ chmod +x twat-video-linux-x64
 #### Version conflicts
 
 **Solution**: Use a virtual environment:
+
 ```bash
 python -m venv venv
 source venv/bin/activate  # On Windows: venv\Scripts\activate
@@ -213,6 +225,7 @@ pip install twat-video
 #### Tests failing
 
 **Solution**: Install test dependencies:
+
 ```bash
 pip install ".[test]"
 ```
@@ -220,6 +233,7 @@ pip install ".[test]"
 #### Build errors
 
 **Solution**: Install build dependencies:
+
 ```bash
 pip install ".[build]"
 ```
