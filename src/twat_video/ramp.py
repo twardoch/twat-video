@@ -109,14 +109,17 @@ def in_out(
     """
     info = media_info(input_path)
     rate = fps or info.fps
-    total = round(info.duration * info.fps)
-    ramping = (start_frames and start_speed != mid_speed) or (end_frames and end_speed != mid_speed)
-    ramping = ramping or mid_speed != 100 or fps is not None  # noqa: PLR2004
+    total = info.frames
+    changes_speed = bool(
+        mid_speed != 100  # noqa: PLR2004
+        or (start_frames and start_speed != mid_speed)
+        or (end_frames and end_speed != mid_speed)
+    )
     filters, frames = [], total
-    if ramping:
+    if changes_speed or fps is not None:
         ramp = Ramp(
-            total, start_speed / 100, start_frames, mid_speed / 100,
-            end_speed / 100, end_frames,
+            total, start_speed / 100 if start_frames else 1.0, start_frames, mid_speed / 100,
+            end_speed / 100 if end_frames else 1.0, end_frames,
         )  # fmt: skip
         frames = round(ramp.time(total) * rate / info.fps)
         filters += [f"setpts='({ramp.expression()})/{info.fps:.8g}/TB'", f"fps={rate:.8g}"]
@@ -127,6 +130,6 @@ def in_out(
         msg = "nothing to do: give --fadein, --fadeout or a speed ramp"
         raise ValueError(msg)
     args = ["-i", str(input_path), "-vf", ",".join(filters)]
-    args += ["-an"] if ramping else ["-c:a", "copy"]
+    args += ["-an"] if changes_speed else ["-c:a", "copy"]
     output = output_path or default_output(input_path, "_inout")
     return render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run)

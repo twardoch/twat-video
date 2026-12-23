@@ -36,6 +36,7 @@ class MediaInfo:
     has_video: bool
     has_audio: bool
     audio_codec: str = ""
+    frames: int = 0
 
 
 def run_command(command: Sequence[str], *, dry_run: bool = False) -> CommandResult:
@@ -129,7 +130,9 @@ def parse_media_info(data: dict[str, Any]) -> MediaInfo:
     streams = data.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"), None)
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
-    duration = data.get("format", {}).get("duration") or (video or {}).get("duration")
+    # The video stream's own length: audio often runs a little past the last frame.
+    duration = float((video or {}).get("duration") or data.get("format", {}).get("duration") or 0)
+    rate = _rate(video.get("avg_frame_rate", "0/1")) if video else 0.0
     width = int(video["width"]) if video else 0
     height = int(video["height"]) if video else 0
     rotation = sum(int(side.get("rotation", 0)) for side in (video or {}).get("side_data_list", []))
@@ -138,8 +141,9 @@ def parse_media_info(data: dict[str, Any]) -> MediaInfo:
     return MediaInfo(
         width=width,
         height=height,
-        duration=float(duration or 0),
-        fps=_rate(video.get("avg_frame_rate", "0/1")) if video else 0.0,
+        duration=duration,
+        fps=rate,
+        frames=int((video or {}).get("nb_frames") or round(duration * rate)),
         has_video=video is not None,
         has_audio=audio is not None,
         audio_codec=(audio or {}).get("codec_name", ""),

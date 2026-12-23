@@ -69,6 +69,8 @@ def framedrop(
         raise ValueError(msg)
     output = Path(output_path or default_output(input_path, f"_window{window}_keep{keep}"))
     check_outputs([output], [input_path], overwrite=overwrite)
+    if not dry_run:
+        _numpy()  # fail before the encoder creates an output file
     info = media_info(input_path)
     rate = info.fps * keep / window if keep_duration else info.fps
     size = f"{info.width}x{info.height}"
@@ -85,17 +87,22 @@ def framedrop(
     if dry_run:
         return CommandResult(encode, 0, "", "", (output,), dry_run=True)
     shape = (info.height, info.width, 3)
-    with (
-        subprocess.Popen(decode, stdout=subprocess.PIPE) as source,  # noqa: S603
-        subprocess.Popen(encode, stdin=subprocess.PIPE) as sink,  # noqa: S603
-    ):
-        assert source.stdout is not None and sink.stdin is not None  # noqa: S101
-        for batch in _windows(source.stdout, info.width * info.height * 3, shape, window):
-            for index in pick([sharpness(f) for f in batch], keep, window):
-                sink.stdin.write(batch[index].tobytes())
-        sink.stdin.close()
-    if source.returncode or sink.returncode:
-        output.unlink(missing_ok=True)
-        msg = f"ffmpeg failed while dropping frames of {input_path}"
-        raise RuntimeError(msg)
+    existed = output.exists()
+    try:
+        with (
+            subprocess.Popen(decode, stdout=subprocess.PIPE) as source,  # noqa: S603
+            subprocess.Popen(encode, stdin=subprocess.PIPE) as sink,  # noqa: S603
+        ):
+            assert source.stdout is not None and sink.stdin is not None  # noqa: S101
+            for batch in _windows(source.stdout, info.width * info.height * 3, shape, window):
+                for index in pick([sharpness(f) for f in batch], keep, window):
+                    sink.stdin.write(batch[index].tobytes())
+            sink.stdin.close()
+        if source.returncode or sink.returncode:
+            msg = f"ffmpeg failed while dropping frames of {input_path}"
+            raise RuntimeError(msg)
+    except BaseException:
+        if not existed:
+            output.unlink(missing_ok=True)
+        raise
     return CommandResult(encode, 0, "", "", (output,))

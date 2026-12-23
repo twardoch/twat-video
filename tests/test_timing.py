@@ -85,3 +85,9 @@ def test_framedrop_when_rendered_then_third_of_frames(tmp_path: Path, clips: dic
     assert media_info(tmp_path / "k.mp4").duration == pytest.approx(1, abs=0.2)
     with pytest.raises(ValueError, match="keep"):
         framedrop(clips["sound"], window=2, keep=3)
+
+
+def test_in_out_when_only_fps_given_then_keeps_audio(tmp_path: Path, clips: dict) -> None:
+    in_out(clips["sound"], tmp_path / "f.mp4", fps=50)
+    info = media_info(tmp_path / "f.mp4")
+    assert info.has_audio and info.fps == pytest.approx(50) and info.duration == pytest.approx(1, abs=0.15)

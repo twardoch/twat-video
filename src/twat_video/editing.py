@@ -55,7 +55,7 @@ def split_parts(
     source = Path(input_path)
     info = media_info(source)
     bounds = split_bounds(
-        round(info.duration * info.fps), info.fps,
+        info.frames, info.fps,
         parts=parts, seconds=seconds, frames=frames,
     )  # fmt: skip
     folder = Path(output_dir) if output_dir else source.parent
@@ -92,7 +92,7 @@ def concat_graph(
     audio = any(info.has_audio for info in infos)
     chains, labels = [], ""
     for i, info in enumerate(infos):
-        start, end = trims[i] if trims else (0, round(info.duration * info.fps))
+        start, end = trims[i] if trims else (0, info.frames)
         length = (end - start) / info.fps
         video = f"[{i}:v:0]"
         if trims:
