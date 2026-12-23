@@ -14,11 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   such a clip also keep sound from before its first frame and after its last.
 - `concat` and `merge-by-gap` keep every frame, at its own time, of clips whose frames are too unevenly spaced for
   any common rate. The result then has a variable frame rate. Other joins still use the rate of the first clip,
-  and now say on stderr how many frames of a later, faster clip are left out.
+  and now say on stderr how many frames of a later, faster clip are left out, unless it is under 1% because the
+  rates are nearly equal.
 - Commands that cannot keep every frame of such a clip in the output format, such as AVI, TS or MPG, fail and say
   how many would be lost. They used to leave frames out without a word.
+- `merge-by-gap` adds at most 240 frames a second in the holds and gaps of such joins, whatever rate a header claims.
+- Warnings are one plain line on the command line, without a Python path.
+- `split-parts`, `dub`, `dub-folder`, `predub`, `reverb` and `grain` encode mono sound at 128k instead of 192k, at
+  which FFmpeg's AAC encoder can hang. Stereo sound keeps 192k.
 - `predub` gives every frame of a clip with a held frame its own time when it speeds the clip up. For other clips
-  it says how many frames FFmpeg lost or gave the same time.
+  it says how many frames FFmpeg lost or gave the same time, if that is 1% or more.
 - MXF output of a clip with a held frame or too low a stated rate fails with an explanation. FFmpeg refused it
   with an unclear error, or dropped the pause and put the sound out of step.
 

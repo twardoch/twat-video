@@ -24,6 +24,7 @@ _OWN_TIMES = {
     **dict.fromkeys((".mp4", ".mov", ".m4v", ".gif", ".nut"), FINE_TICKS),
     **dict.fromkeys((".mkv", ".webm", ".flv", ".wmv"), 1000),
 }
+NOTICEABLE = 0.01  # share of the frames of a steady clip that can go without a warning
 _ROUNDING = 0.002  # seconds between a gap and its value in a format that stores milliseconds
 _COMMON_RATES = tuple(
     Fraction(rate)

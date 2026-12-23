@@ -11,8 +11,8 @@ import pytest
 from conftest import make_clip
 from test_rates import FILTERS, different, frame_times, make_steps
 
-from twat_video import concat, encode_video, merge_by_gap, negate, predub, split_parts
-from twat_video.ffmpeg import count_frames, media_info, run_ffmpeg
+from twat_video import concat, dub, encode_video, grain, merge_by_gap, negate, predub, split_parts
+from twat_video.ffmpeg import CommandResult, count_frames, media_info, run_ffmpeg
 
 WILD, TRIPLES = 120, 40  # frames 2 ms apart in threes, a tenth of a second between the threes
 SOUND_RATE = 8000
@@ -236,3 +236,118 @@ def test_command_when_output_is_mxf_then_keeps_the_held_frame_or_fails(
         assert not target.exists()
     else:
         assert name == "held.mp4" and frame_times(target)[-1] == pytest.approx(11.96, abs=0.05)
+
+
+@pytest.fixture(scope="module")
+def hot(uneven: Path) -> Path:
+    """A silent clip for which FFmpeg assumes 90,000 frames a second: 300 frames, about 100 a second."""
+    target = uneven / "hot.mp4"
+    times = "settb=1/90000,setpts='90000*0.0301*floor(N/3)+61*mod(N,3)+mod(7*N,5)'"
+    run_ffmpeg([
+        "-f", "lavfi", "-i", STEPS, "-vf", times, "-enc_time_base:v", "1/90000", "-fps_mode", "passthrough",
+        "-frames:v", "300", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-video_track_timescale", "90000", str(target),
+    ])  # fmt: skip
+    return target
+
+
+@pytest.mark.parametrize("title", [0, 0.5])
+def test_merge_by_gap_when_header_rate_is_huge_then_padding_has_few_frames(
+    tmp_path: Path, uneven: Path, hot: Path, title: float
+) -> None:
+    if title:
+        pytest.importorskip("PIL")
+    target = tmp_path / "out.mp4"
+    merge_by_gap(target, hot, uneven / "short.mp4", hold=0.5, gap=0.5, title=title, color="204080")
+    times, source = frame_times(target), frame_times(hot)
+    first = next(i for i, (a, b) in enumerate(pairwise(times)) if b - a < 0.002)
+    assert first <= (1 + title) * 240 + 1
+    assert times[first] == pytest.approx(1 + title, abs=0.01)
+    kept = times[first : first + len(source)]
+    assert [time - kept[0] for time in kept] == pytest.approx(source, abs=0.0001)
+    assert len(times) < len(source) + 25 + 2 * (2 + title) * 240 + 4
+    assert times[-1] == pytest.approx(source[-1] + 1 + 2 * (2 + title), abs=0.15)
+    raw = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-nostdin", "-i", str(target), "-vf", "format=gray", "-fps_mode", "passthrough",
+        "-f", "rawvideo", "-",
+    ])  # fmt: skip
+    size = 64 * 64
+    start, card, held, shown, after = (
+        raw[size * i : size * (i + 1)]
+        for i, _ in (
+            min(enumerate(times), key=lambda item, at=at: abs(item[1] - at))
+            for at in (0.25, 0.5 + title / 2, 0.75 + title, 1 + title, times[first] + source[-1] + 0.75)
+        )
+    )
+    assert max(start) - min(start) < 8 and abs(start[0] - after[0]) < 4  # the plain colour
+    assert abs(held[0] - shown[0]) < 6 and abs(held[0] - start[0]) > 10
+    assert not title or max(card) > 150
+
+
+def test_concat_when_window_and_silent_then_keeps_frames_at_the_joint(tmp_path: Path, uneven: Path) -> None:
+    result = concat(tmp_path / "out.mp4", uneven / "silent.mp4", uneven / "short.mp4", window=4)
+    graph = result.command[result.command.index("-filter_complex") + 1]
+    spans = [part.split(",")[0].split(":end_frame=") for part in graph.split("trim=start_frame=")[1:]]
+    assert len(set(frame_times(tmp_path / "out.mp4"))) == sum(int(end) - int(start) for start, end in spans)
+
+
+@pytest.mark.parametrize("verb", ["concat", "predub"])
+def test_command_when_frames_are_left_out_then_command_line_prints_one_line(
+    tmp_path: Path, uneven: Path, clips: dict, verb: str
+) -> None:
+    fast = make_steps(tmp_path / "fast.mp4", rate="50", hold=False)
+    target, steady = tmp_path / "out.mp4", uneven / "steady.mp4"
+    args = [verb, target, steady, fast] if verb == "concat" else [verb, steady, clips["tone"], target]
+    done = subprocess.run(
+        [sys.executable, "-m", "twat_video", *map(str, args)],
+        capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+    )  # fmt: skip
+    assert done.returncode == 0 and done.stdout.strip() == str(target)
+    lines = done.stderr.splitlines()
+    if verb == "concat" or 300 > len(set(frame_times(target))):  # FFmpeg 7.0 keeps all in predub
+        assert len(lines) == 1 and lines[0].startswith("Warning: ") and " frames of " in lines[0]
+    assert ".py" not in done.stderr and "warnings.warn" not in done.stderr
+
+
+@pytest.mark.parametrize(("first", "second"), [("30000/1001", "30"), ("30", "30000/1001")])
+def test_concat_when_rates_are_nearly_equal_then_no_warning(tmp_path: Path, first: str, second: str) -> None:
+    paths = [tmp_path / "a.mp4", tmp_path / "b.mp4"]
+    for path, rate in zip(paths, (first, second), strict=True):
+        source = f"color=size=16x16:rate={rate}:duration=100"
+        run_ffmpeg(["-f", "lavfi", "-i", source, "-c:v", "libx264", "-preset", "ultrafast", str(path)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        concat(tmp_path / "out.mp4", *paths, dry_run=True)
+
+
+def test_predub_when_tempo_changes_little_then_no_warning(tmp_path: Path) -> None:
+    source, tone, target = tmp_path / "a.mp4", tmp_path / "a.wav", tmp_path / "out.mp4"
+    run_ffmpeg(["-f", "lavfi", "-i", "color=size=16x16:rate=25:duration=20", str(source)])
+    run_ffmpeg(["-f", "lavfi", "-i", "sine=duration=19.9", str(tone)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        predub(source, tone, target)
+
+
+@pytest.mark.parametrize(
+    ("layout", "bitrate"), [(["mono"], "128k"), (["stereo"], "192k"), (["mono", "stereo"], "192k")]
+)
+def test_sound_when_mono_then_bitrate_suits_one_channel(
+    tmp_path: Path, clips: dict, layout: list[str], bitrate: str
+) -> None:
+    source = tmp_path / "a.mp4"
+    tracks = [
+        part for name in layout for part in ("-f", "lavfi", "-i", f"anoisesrc=d=1,aformat=channel_layouts={name}")
+    ]
+    maps = [part for i in range(len(layout) + 1) for part in ("-map", str(i))]
+    run_ffmpeg(["-i", str(clips["silent"]), *tracks, *maps, "-c:v", "copy", str(source)])
+
+    def chosen(result: CommandResult) -> str:
+        return result.command[result.command.index("-b:a") + 1]
+
+    # FFmpeg picks the track with the most channels here,
+    assert chosen(split_parts(source, tmp_path / "parts", parts=1, dry_run=True)[0]) == bitrate
+    assert chosen(grain(source, preset=3, dry_run=True)) == bitrate
+    # and these commands name the first.
+    first = "128k" if layout[0] == "mono" else "192k"
+    assert chosen(dub(clips["silent"], source, tmp_path / "b.mp4")) == first
+    assert chosen(predub(clips["silent"], source, dry_run=True)) == first

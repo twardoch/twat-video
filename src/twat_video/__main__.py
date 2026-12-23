@@ -7,6 +7,7 @@ import re
 import shlex
 import signal
 import sys
+import warnings
 from collections.abc import Callable
 from inspect import Parameter, signature
 from pathlib import Path
@@ -260,12 +261,19 @@ def _stop(number: int, _frame: object) -> None:
     raise SystemExit(128 + number)
 
 
+def _plain_warning(message: Warning | str, *_: Any) -> str:
+    """A warning without the place in the source that Python adds."""
+    return f"Warning: {' '.join(str(message).split())}\n"
+
+
 def _run(commands: Any, *, name: str) -> None:
     """Run the CLI so that SIGTERM ends FFmpeg and removes temporary files, as Ctrl-C does."""
     previous = signal.signal(signal.SIGTERM, _stop)
+    layout, warnings.formatwarning = warnings.formatwarning, _plain_warning  # type: ignore[assignment]
     try:
         run_cli(commands, name=name)
     finally:
+        warnings.formatwarning = layout
         signal.signal(signal.SIGTERM, previous)
 
 

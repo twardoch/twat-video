@@ -146,6 +146,24 @@ def count_frames(path: str | Path) -> int:
     return 0 if count in {"", "N/A"} else int(count)
 
 
+def aac_bitrate(path: str | Path, tracks: str = "a") -> str:
+    """The bitrate for the sound of `path`: 192k, or 128k if `tracks` are all mono.
+
+    FFmpeg's AAC encoder can hang on some mono sound at 192k. Without a -map it picks the track with most channels.
+    """
+    if Path(path).is_file():
+        try:
+            listing = run_command([
+                "ffprobe", "-v", "error", "-select_streams", tracks, "-show_entries", "stream=channels",
+                "-of", "default=nw=1:nk=1", file_arg(path),
+            ]).stdout  # fmt: skip
+        except RuntimeError:
+            return "192k"  # unreadable, which the command itself will report
+        if set(listing.split()) == {"1"}:
+            return "128k"
+    return "192k"
+
+
 def has_one_frame(path: str | Path) -> bool:
     """Whether the video holds a single frame, without reading the rest of a longer one."""
     listing = run_command([

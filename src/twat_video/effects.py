@@ -5,7 +5,7 @@ import random
 from dataclasses import dataclass
 from pathlib import Path
 
-from twat_video.ffmpeg import EVEN_SIZE, CommandResult, media_info, render
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, aac_bitrate, media_info, render
 from twat_video.noise import analyze_grain
 from twat_video.rates import keep_frames
 
@@ -43,7 +43,7 @@ def grain(
     args = [
         "-i", str(source), "-vf", f"{chain},{EVEN_SIZE}", "-c:v", "libx264", "-crf", "18",
         "-tune", "film", "-x264opts", "no-dct-decimate=1:no-fast-pskip=1", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "192k",
+        "-c:a", "aac", "-b:a", aac_bitrate(source),
     ]  # fmt: skip
     return render(keep_frames(args, source, output), output, inputs=[source], overwrite=overwrite, dry_run=dry_run)
 

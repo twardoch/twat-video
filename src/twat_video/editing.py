@@ -1,6 +1,7 @@
 """Splitting, gluing and merging clips."""
 # this_file: src/twat_video/editing.py
 
+import math
 import tempfile
 import warnings
 from collections.abc import Callable, Sequence
@@ -12,11 +13,12 @@ from pathlib import Path
 from twat.common.files import check_output
 
 from twat_video.color import VideoColor, color_info
-from twat_video.ffmpeg import EVEN_SIZE, CommandResult, MediaInfo, count_frames, media_info, render
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, MediaInfo, aac_bitrate, count_frames, media_info, render
 from twat_video.folders import scan_folder
 from twat_video.joints import seamless_trims
 from twat_video.rates import (
     FINE_TICKS,
+    NOTICEABLE,
     assumed_rate,
     count_shown,
     cut_times,
@@ -28,6 +30,7 @@ from twat_video.rates import (
 from twat_video.titles import title_card
 from twat_video.transform import color_hex
 
+_MAX_PAD_RATE = 240  # frames a second in holds and gaps, however many a header claims
 _CLIP_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 
 
@@ -76,6 +79,7 @@ def split_parts(
         check_output(target, [source], overwrite=overwrite)
     timing = keep_frames(["-fps_mode", "passthrough"], source, source)
     times = cut_times(source, info.fps) if info.has_audio else []
+    bitrate = aac_bitrate(source)
     results = []
     for (start, end), target in zip(bounds, targets, strict=True):
         video = f"trim=start_frame={start}:end_frame={end},{EVEN_SIZE}"
@@ -89,7 +93,7 @@ def split_parts(
                 begin = f"{times[start] if start else 0:.6f}"
                 until = f":{times[end]:.6f}" if end < info.frames else ""
                 span = f"atrim={begin}{until},asetpts=PTS-{begin}/TB"
-            args += ["-af", span, "-b:a", "192k"]
+            args += ["-af", span, "-b:a", bitrate]
         results.append(render(args, target, inputs=[source], overwrite=overwrite, dry_run=dry_run))
     return results
 
@@ -122,11 +126,11 @@ def concat_graph(
     chains, labels = [], ""
     for i, info in enumerate(infos):
         start, end = trims[i] if trims else (0, info.frames)
-        clock = clocks[i] if clocks else fps
-        # Without the fps filter, padding is a whole number of frames at the assumed rate.
+        # tpad adds frames at the assumed rate, of which every `step`th stays.
+        step = math.ceil(clocks[i] / _MAX_PAD_RATE) if clocks else 1
+        pace = clocks[i] / step if clocks else fps
         still, before, after = (
-            max(1, round(length * clock)) / clock if clocks and length else length
-            for length in (hold, gap + title, gap)
+            max(1, round(length * pace)) / pace if clocks and length else length for length in (hold, gap + title, gap)
         )
         video = f"[{i}:v:0]"
         if trims:
@@ -136,14 +140,24 @@ def concat_graph(
             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
             f"{f'settb=1/{FINE_TICKS}' if clocks else f'fps={fps:.8g}'},format=yuv420p"
         )
-        if hold > 0:
+        if clocks and still + before > 0:
+            # Copies of a frame cost nothing, so colour them only after most are gone.
+            early, count = round((still + before) * clocks[i]), end - start
+            solid, shown = round(before * pace), early // step + count + round(still * pace)
+            video += (
+                f",tpad=start_mode=clone:start={early}:stop_mode=clone:stop={round((still + after) * clocks[i])}"
+                f",select='between(n,{early},{early + count - 1})"
+                f"+lt(n,{early})*not(mod(n,{step}))+gte(n,{early + count})*not(mod(n-{early + count - 1},{step}))'"
+                f",drawbox=color=0x{color}:t=fill:enable='lt(n,{solid})+gte(n,{shown})'"
+            )
+        elif hold > 0:
             video += f",tpad=start_mode=clone:start_duration={still:g}:stop_mode=clone:stop_duration={still:g}"
-        if gap + title > 0:
+        if gap + title > 0 and not clocks:
             video += (
                 f",tpad=start_mode=add:start_duration={before:g}:stop_mode=add:stop_duration={after:g}:color=0x{color}"
             )
         if title > 0:
-            span = f"between(n,{round(gap * clock)},{round(before * clock) - 1})"
+            span = f"between(n,{round(gap * pace)},{round(before * pace) - 1})"
             chains.append(f"{video}[c{i}]")
             video = f"[c{i}][{len(infos) + i}:v]overlay=enable='{span}'"
         chains.append(f"{video}{frame_filter}[v{i}]")
@@ -152,7 +166,7 @@ def concat_graph(
             continue
         begin, until = start / info.fps, end / info.fps
         if times and times[i]:
-            begin, until = (times[i][start], times[i][end]) if trims else (0, times[i][-1])
+            begin, until = (times[i][start], times[i][end]) if trims else (0.0, times[i][-1])
         lead = still + before
         whole = until - begin + lead + still + after
         if info.has_audio:
@@ -188,8 +202,6 @@ def _join(
     check_output(output, inputs, overwrite=overwrite)
     first, signal = color_info(inputs[0]) if gap + title > 0 else (media_info(inputs[0]), VideoColor())
     infos = [first, *(media_info(path) for path in inputs[1:])]
-    if not trims and any(info.has_audio for info in infos):
-        infos = [replace(info, frames=count_frames(path)) for path, info in zip(inputs, infos, strict=True)]
     rates = [real_rate(path, info.fps) for path, info in zip(inputs, infos, strict=True)]
     clocks: list[float] = []
     if None in rates:  # no constant rate keeps every frame
@@ -198,10 +210,14 @@ def _join(
                 require_own_times(path, info.fps, output)
             clocks.append(assumed_rate(path) or info.fps)
     else:
-        for path in inputs[1:]:
-            if lost := lost_frames(path, rates[0] or 0):
+        for path, info, rate in zip(inputs[1:], infos[1:], rates[1:], strict=True):
+            lost = lost_frames(path, rates[0] or 0)
+            # Nearly equal rates, such as 29.97 and 30, cost a steady clip a frame now and then.
+            if lost and (rate != info.fps or lost >= count_shown(path) * NOTICEABLE):
                 msg = f"{lost} frames of {path} are left out, because the first clip has only {rates[0]:.5g} a second"
                 warnings.warn(msg, RuntimeWarning, stacklevel=3)
+    if not trims and (clocks or any(info.has_audio for info in infos)):
+        infos = [replace(info, frames=count_frames(path)) for path, info in zip(inputs, infos, strict=True)]
     exact = trims or clocks
     times = [cut_times(path, info.fps) for path, info in zip(inputs, infos, strict=True)] if exact else []
     graph, audio = concat_graph(

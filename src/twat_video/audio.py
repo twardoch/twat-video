@@ -7,8 +7,8 @@ from pathlib import Path
 
 from twat.common.files import check_output
 
-from twat_video.ffmpeg import EVEN_SIZE, CommandResult, media_info, render
-from twat_video.rates import FINE_TICKS, count_shown, keep_frames, lost_frames
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, aac_bitrate, media_info, render
+from twat_video.rates import FINE_TICKS, NOTICEABLE, count_shown, keep_frames, lost_frames
 from twat_video.transform import default_output
 
 
@@ -25,7 +25,7 @@ def mux_args(
         args += ["-vf", f"{video_filter},{EVEN_SIZE}", "-fps_mode", "passthrough", "-crf", "18"]
     else:
         args += ["-c:v", "copy"]
-    args += ["-c:a", "aac", "-b:a", "192k"]
+    args += ["-c:a", "aac", "-b:a", aac_bitrate(audio_path, "a:0")]
     return [*args, "-shortest"] if shortest else args
 
 
@@ -115,7 +115,8 @@ def predub(
         msg = f"{lost} of {total} frames of {video_path} were lost or have the same time as another"
         if uneven:
             raise RuntimeError(msg)
-        warnings.warn(msg, RuntimeWarning, stacklevel=2)
+        if lost >= total * NOTICEABLE:
+            warnings.warn(msg, RuntimeWarning, stacklevel=2)
 
     return render(
         args, output, inputs=[video_path, audio_path], accept=accept, overwrite=overwrite, dry_run=dry_run
