@@ -14,7 +14,7 @@ uv pip install 'twat-video[all]'     # every extra
 
 | Extra | Adds | Needed for |
 |---|---|---|
-| `image` | numpy, Pillow | `framedrop`, `apng` |
+| `image` | numpy, Pillow | `framedrop`, `apng`, `merge-by-gap --title` |
 | `reverb` | pedalboard, numpy | `reverb` |
 | `similarity` | numpy | `match` |
 | `genai` | twat-genai with all backends | `generate`, `animate`, `backends`, `models`, `query` |
@@ -50,7 +50,8 @@ Every verb accepts `--help`. FFmpeg verbs accept `--dry-run`, which prints the c
 | `dub-folder` | Dub every file named after a source file |
 | `predub` | Retime the video to the new audio, then dub |
 | `reverb` | Room reverb and audio delay |
-| `grain` | Film grain presets 1 to 4 |
+| `grain` | Film grain presets 1 to 4, chosen from the picture by default |
+| `grain-info` | Measured grain and colour with the recommended preset |
 | `ken-burns` | Pan and zoom over an image or a folder of images |
 | `images-to-video` | Image folder to H.264 |
 | `frame` | Save one frame |

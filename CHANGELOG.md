@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `grain` picks a preset from the picture when `--preset` is omitted, and `grain-info`
+  (`analyze_grain`) prints the measurements and the recommendation.
+- `encode --auto-crf` chooses the CRF by SSIM (`--min-ssim`), `--compare` checks the output against
+  the original (`--max-mse`), `--min-saving` discards an output that is not worth keeping, and
+  `--replace --overwrite` puts a verified output in place of the original.
+- `encode` accepts a folder, optionally `--recursive`, and skips finished outputs so that an
+  interrupted run can continue.
+- `fix-srt` accepts a folder and an output folder.
+- `extract-subtitles` accepts several files and folders. `--list-tracks` lists the tracks
+  (`list_subtitles` in Python).
+- `merge-by-gap --title SECONDS` shows a card with the filename before each clip.
+
 ### Fixed
 
 - `pyproject.toml`: corrected `all` optional-dependency group — entries were mistakenly
@@ -20,6 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `grain` no longer defaults to preset 3. Pass `--preset 3` for the earlier result.
+- Folder runs skip symbolic links and unfinished temporary files. This includes `half`, `fps`,
+  `first-last`, `sample-frames` and `merge-by-gap`.
+- A folder passed to `encode_video` in Python raises `IsADirectoryError` instead of reaching FFmpeg.
+- The `image` extra needs Pillow 10.1 or later.
 - `README.md`: rewritten to describe `twat-video` video utilities; removed obsolete
   font-organizer preservation note.
 - `mkdocs.yml`: corrected site name, URLs, and nav structure from font-organizer to

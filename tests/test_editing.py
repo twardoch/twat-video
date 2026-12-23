@@ -1,6 +1,7 @@
 """Splitting, gluing and merging."""
 # this_file: tests/test_editing.py
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -87,3 +88,39 @@ def test_sample_frames_when_header_overstates_duration_then_all_images(tmp_path:
     split_segment(clips["ramp"], segment, start=0.5, duration=0.6)
     sample_frames(segment, tmp_path / "stills", count=count)
     assert len(list((tmp_path / "stills").iterdir())) == count
+
+
+@pytest.mark.parametrize("gap", [0.4, 0])
+def test_merge_by_gap_when_title_then_card_precedes_each_clip(tmp_path: Path, clips: dict, gap: float) -> None:
+    pytest.importorskip("PIL")
+    folder = tmp_path / "in"
+    folder.mkdir()
+    for name in ("one", "a very long name that has to shrink to fit the picture"):
+        shutil.copy(clips["sound"], folder / f"{name}.mp4")
+    (folder / "link.mp4").symlink_to(folder / "one.mp4")
+    target = tmp_path / "m.mp4"
+    merge_by_gap(target, folder, hold=0.2, gap=gap, title=0.4, color="204080")
+    each = 1 + 2 * 0.2 + 2 * gap + 0.4
+    info = media_info(target, exact=True, need_audio_duration=True)
+    assert info.frames == round(2 * each * 25)
+    assert info.audio_duration == pytest.approx(2 * each, abs=0.05)
+
+    raw = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(target), "-vf", "format=gray", "-f", "rawvideo", "-"]
+    )
+    size = info.width * info.height
+    frames = [raw[i : i + size] for i in range(0, len(raw), size)]
+    for start in (0, round(each * 25)):
+        card = frames[start + round(gap * 25) + 5]
+        edges = card[:: info.width] + card[info.width - 1 :: info.width]
+        assert max(card) > 200 and max(edges) - min(edges) < 12  # white text, clear of both sides
+        if gap:
+            blank = frames[start + 5]
+            assert max(blank) - min(blank) < 8 and abs(blank[0] - card[0]) < 4
+
+
+def test_merge_by_gap_when_title_preview_then_needs_no_card(tmp_path: Path, clips: dict) -> None:
+    result = merge_by_gap(tmp_path / "m.mp4", clips["sound"], title=1, dry_run=True)
+    assert "overlay" in " ".join(result.command) and not list(tmp_path.iterdir())
+    with pytest.raises(ValueError, match="title"):
+        merge_by_gap(tmp_path / "m.mp4", clips["sound"], title=-1)

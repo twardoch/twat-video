@@ -10,17 +10,19 @@ from twat_video.encode import encode_video
 from twat_video.ffmpeg import CommandResult, ffprobe_json, run_command, run_ffmpeg
 from twat_video.frames import extract_frame, first_last_frames, images_to_video, sample_frames
 from twat_video.genai import animate_image, generate_video
+from twat_video.noise import analyze_grain
 from twat_video.ramp import in_out
 from twat_video.room import reverb
 from twat_video.sharpest import framedrop
 from twat_video.similarity import match
-from twat_video.subtitles import extract_subtitles, fix_srt
+from twat_video.subtitles import extract_subtitles, fix_srt, list_subtitles
 from twat_video.timing import change_fps, reverse_video, shorten, split_segment
 from twat_video.transform import crop_scale, half, mask_half, negate
 
 __all__ = [
     "CommandResult",
     "__version__",
+    "analyze_grain",
     "animate_image",
     "apng",
     "change_fps",
@@ -41,6 +43,7 @@ __all__ = [
     "images_to_video",
     "in_out",
     "ken_burns",
+    "list_subtitles",
     "main",
     "mask_half",
     "match",

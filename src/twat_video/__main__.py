@@ -7,72 +7,66 @@ import re
 import shlex
 import sys
 from collections.abc import Callable
-from inspect import signature
+from inspect import Parameter, signature
 from pathlib import Path
 from typing import Any
 
 from twat.common.cli import error, run_cli
-from twat.common.files import check_output
 
 import twat_video as video
-from twat_video import genai
+from twat_video import batch, genai
 from twat_video.ffmpeg import stream_duration
-from twat_video.similarity import VIDEO_SUFFIXES
+from twat_video.folders import run_batch, scan_folder
 
 
 def _show(result: object) -> object:
     """Dry runs print the command; real runs print the files written."""
     if isinstance(result, list) and result and isinstance(result[0], video.CommandResult):
-        return "\n".join(str(_show(item)) for item in result)
+        lines = [_show(item) for item in result]
+        return "\n".join(str(line) for line in lines if line is not None) or None
     if isinstance(result, video.CommandResult):
         if result.dry_run:
             return shlex.join(result.command)
+        if not result.outputs and not result.command:
+            sys.stderr.write(f"{result.stderr}\n")
+            return None
         return "\n".join(str(path) for path in result.outputs) or result.stdout
     return result
 
 
-def _folder(func: Callable[..., Any], *args: Any, **kwargs: Any) -> object:
-    """Run a single-file command for each video in a folder, reporting all failures."""
+def _own_output(func: Callable[..., Any], path: Path) -> bool:
+    """Whether a folder run of `func` wrote this file earlier."""
+    if func is video.half:
+        return path.stem.endswith("-50")
+    return func is video.change_fps and bool(re.search(r"-\d+(?:\.\d+)?(?:e[+-]\d+)?fps$", path.stem))
+
+
+def _folder(func: Callable[..., Any], *args: Any, recursive: bool | None = None, **kwargs: Any) -> object:
+    """Run a single-file command for each file in a folder, reporting all failures."""
     options = signature(func).bind(*args, **kwargs).arguments
     raw_input = options.pop("input_path")
     if not raw_input or not (folder := Path(raw_input)).is_dir():
-        return func(*args, **kwargs)
-    if options.get("output_path") is not None:
+        if recursive:
+            msg = f"--recursive needs a folder, got {raw_input}"
+            raise ValueError(msg)
+        return _show(func(*args, **kwargs))
+    if func is video.fix_srt:
+        batch.fix_srt_folder(folder, recursive=recursive is not False, **options)
+        return None
+    if options.pop("output_path", None) is not None:
         msg = "an output path cannot be used with a folder"
         raise ValueError(msg)
-    inputs = sorted(
-        path
-        for path in folder.iterdir()
-        if path.suffix.lower() in VIDEO_SUFFIXES
-        and path.is_file()
-        and not (func is video.half and path.stem.endswith("-50"))
-        and not (func is video.change_fps and re.search(r"-\d+(?:\.\d+)?(?:e[+-]\d+)?fps$", path.stem))
-    )
+    if func is video.encode_video:
+        batch.encode_folder(folder, _show, recursive=bool(recursive), **options)
+        return None
+    inputs = [path for path in scan_folder(folder) if not _own_output(func, path)]
     dry_run = options.pop("dry_run", False)
-    overwrite = options.get("overwrite", False)
-    failures = 0
-    claimed: dict[str, Path] = {}
-    for source in inputs:
-        try:
-            # Preview first: an output may alias another input or belong to an earlier one.
-            result = func(source, dry_run=True, **options)
-            for step in result if isinstance(result, list) else [result]:
-                for target in step.outputs:
-                    if (owner := claimed.setdefault(str(target).casefold(), source)) != source:
-                        msg = f"{target} already belongs to {owner}"
-                        raise ValueError(msg)
-                    if overwrite and target.exists():
-                        check_output(target, inputs, overwrite=True)
-            if not dry_run:
-                result = func(source, **options)
-        except (OSError, ValueError, RuntimeError) as exc:
-            failures += 1
-            sys.stderr.write(f"Error: {source}: {exc}\n")
-        else:
-            sys.stdout.write(f"{_show(result)}\n")
-    if failures:
-        msg = f"{failures} inputs failed"
-        raise RuntimeError(msg)
+    run_batch(
+        inputs,
+        lambda source: batch.planned(func(source, dry_run=True, **options)),
+        lambda source: _show(func(source, dry_run=dry_run, **options)),
+        overwrite=options.get("overwrite", False),
+    )
     return None
 
 
@@ -106,6 +100,10 @@ def _report(result: Any) -> None:
         sys.exit(1)
 
 
+_RECURSIVE = {video.encode_video: False, video.fix_srt: True}
+_FOLDER_VERBS = (video.half, video.change_fps, video.first_last_frames, video.sample_frames, *_RECURSIVE)
+
+
 def _command(func: Callable[..., Any]) -> Callable[..., Any]:
     """Keep the library signature while formatting results for the CLI."""
 
@@ -115,8 +113,8 @@ def _command(func: Callable[..., Any]) -> Callable[..., Any]:
             error("The command determines the operation. Omit --operation.", code=2)
         if func is video.animate_image and "images" in kwargs:
             error("Use animate IMAGE without --images.", code=2)
-        if func in (video.half, video.change_fps, video.first_last_frames, video.sample_frames):
-            return _show(_folder(func, *args, **kwargs))
+        if func in _FOLDER_VERBS:
+            return _folder(func, *args, **kwargs)
         try:
             result = func(*args, **kwargs)
         except genai.MissingBackendError as exc:
@@ -128,6 +126,11 @@ def _command(func: Callable[..., Any]) -> Callable[..., Any]:
             return _report(result)
         return _show(result)
 
+    if func in _RECURSIVE:
+        # Only a folder run has this option, so the library functions do not take it.
+        spec = signature(func)
+        option = Parameter("recursive", Parameter.KEYWORD_ONLY, default=_RECURSIVE[func], annotation=bool)
+        run.__dict__["__signature__"] = spec.replace(parameters=[*spec.parameters.values(), option])
     return run
 
 
@@ -160,6 +163,31 @@ def probe(path: str, *, dry_run: bool = False) -> str | video.CommandResult:
     return json.dumps(result)
 
 
+def grain_info(input_path: str) -> str:
+    """Print the measured grain and colour with the recommended grain preset as JSON."""
+    return json.dumps(video.analyze_grain(input_path))
+
+
+def extract_subtitles(
+    *input_paths: str,
+    output_dir: str | None = None,
+    lang: str | tuple[str, ...] | None = None,
+    recursive: bool = False,
+    list_tracks: bool = False,
+    overwrite: bool = False,
+    dry_run: bool = False,
+) -> None:
+    """Write the text tracks of videos and folders of videos to SRT, or list all tracks.
+
+    Filter with `--lang en,fr` or names like `--lang english`. With one file and
+    one folder, the folder receives the output. Otherwise use `--output-dir`.
+    """
+    batch.extract_subtitles(
+        input_paths, _show, output_dir=output_dir, lang=lang, recursive=recursive,
+        list_tracks=list_tracks, overwrite=overwrite, dry_run=dry_run,
+    )  # fmt: skip
+
+
 # Verb -> library function. Entry points `twat-video-<verb>` follow this table.
 _FUNCTIONS: dict[str, Callable[..., Any]] = {
     "version": version,
@@ -181,6 +209,7 @@ _FUNCTIONS: dict[str, Callable[..., Any]] = {
     "predub": video.predub,
     "reverb": video.reverb,
     "grain": video.grain,
+    "grain-info": grain_info,
     "ken-burns": video.ken_burns,
     "images-to-video": video.images_to_video,
     "frame": video.extract_frame,
@@ -188,7 +217,7 @@ _FUNCTIONS: dict[str, Callable[..., Any]] = {
     "sample-frames": video.sample_frames,
     "apng": video.apng,
     "encode": video.encode_video,
-    "extract-subtitles": video.extract_subtitles,
+    "extract-subtitles": extract_subtitles,
     "fix-srt": video.fix_srt,
     "match": video.match,
     "probe": probe,

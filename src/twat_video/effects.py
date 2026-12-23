@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from twat_video.ffmpeg import EVEN_SIZE, CommandResult, media_info, render
+from twat_video.noise import analyze_grain
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"}
 # preset -> (noise strength, saturation)
@@ -16,12 +17,19 @@ def grain(
     input_path: str | Path,
     output_path: str | Path | None = None,
     *,
-    preset: int = 3,
+    preset: int | None = None,
     strength: int | None = None,
     overwrite: bool = False,
     dry_run: bool = False,
 ) -> CommandResult:
-    """Film grain: preset 1-4 (light/strong grain, muted/normal colour)."""
+    """Film grain: preset 1-4 (light/strong grain, muted/normal colour).
+
+    1 is light and muted, 2 strong and muted, 3 light, 4 strong. Without a preset the
+    picture decides, as `grain-info` shows. A preview of a missing file assumes 3.
+    """
+    source = Path(input_path)
+    if preset is None:
+        preset = 3 if dry_run and not source.exists() else analyze_grain(source)["preset"]
     if preset not in GRAIN_PRESETS:
         msg = f"preset must be one of {sorted(GRAIN_PRESETS)}, got {preset}"
         raise ValueError(msg)
@@ -30,7 +38,6 @@ def grain(
         f"eq=contrast=1.1:saturation={saturation},unsharp=5:5:1:5:5:0,"
         f"noise=alls={strength if strength is not None else noise}:allf=t"
     )
-    source = Path(input_path)
     output = output_path or source.with_name(f"{source.stem}_grain{preset}{source.suffix}")
     args = [
         "-i", str(source), "-vf", f"{chain},{EVEN_SIZE}", "-c:v", "libx264", "-crf", "18",

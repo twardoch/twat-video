@@ -13,7 +13,7 @@ uv pip install 'twat-video[all]'     # every extra
 
 | Extra | Adds | Needed for |
 |---|---|---|
-| `image` | numpy, Pillow | `framedrop`, `apng` |
+| `image` | numpy, Pillow | `framedrop`, `apng`, `merge-by-gap --title` |
 | `reverb` | pedalboard, numpy | `reverb` |
 | `similarity` | numpy | `match` |
 | `genai` | twat-genai with all backends | `generate`, `animate`, `backends`, `models`, `query` |
@@ -51,21 +51,22 @@ Input aliases are rejected even with `--overwrite`. To repair subtitles in place
 | `in-out` | Fades and 30-frame speed ramps. Audio keeps its original timing and can drift. Use `--mute` to omit it |
 | `framedrop` | Keep the sharpest three frames of every six by default |
 | `concat` | Glue clips; `--window` finds the smoothest joint |
-| `merge-by-gap` | Add a gap at each end of every clip, giving two gaps at each join |
+| `merge-by-gap` | Add a gap at each end of every clip, giving two gaps at each join. `--title 0.5` shows a card with the filename for half a second after the first gap of each clip |
 | `dub` | Replace the audio |
 | `dub-folder` | Dub every file named after a source file |
 | `predub` | Retime the video to the new audio, then dub |
 | `reverb` | Room reverb and audio delay |
-| `grain` | Film grain presets 1 to 4 |
+| `grain` | Film grain presets 1 to 4. Without `--preset` the picture decides |
+| `grain-info` | Measured grain and colour with the recommended preset, as JSON |
 | `ken-burns` | Pan and zoom over an image or a folder of images |
 | `images-to-video` | Image folder to H.264 |
 | `frame` | Save one frame |
 | `first-last` | Save the first and last frames |
 | `sample-frames` | Save N evenly spaced frames |
 | `apng` | Looping 1, 2 or 4-bit APNG |
-| `encode` | h265, h264 or av1 by CRF or target size (MiB). Target size reserves 2% for the container and budgets for the full audio track. It excludes `--audio copy` |
-| `extract-subtitles` | Text subtitle tracks to SRT, e.g. `--lang en,fr` or `--lang english` |
-| `fix-srt` | Repair overlapping or too-short cues |
+| `encode` | h265, h264 or av1 by CRF or target size (MiB). Target size reserves 2% for the container and budgets for the full audio track. It excludes `--audio copy`. See [Shrink videos](#shrink-videos) |
+| `extract-subtitles` | Text subtitle tracks of files and folders to SRT, e.g. `--lang en,fr` or `--lang english`. `--list-tracks` lists every track |
+| `fix-srt` | Repair overlapping or too-short cues in a file or folder |
 | `match` | Rename videos after their visually closest reference |
 | `probe` | ffprobe metadata as JSON |
 | `generate` | Turn a prompt into a video |
@@ -79,20 +80,50 @@ GIFs, variable frame rates and unreliable timestamps trigger a warning because t
 
 ## Process a folder
 
-These four commands process videos in filename order without entering subfolders.
+These commands process a folder in filename order. Symbolic links are skipped. If a file fails,
+the command reports it on stderr, continues and exits with status 1. When two inputs
+would write the same file, the second is refused, even with `--overwrite`.
 
 ```bash
 twat-video half clips/ --sharpen --dry-run
 twat-video fps clips/ --fps 24 --retime
 twat-video first-last clips/ stills/
 twat-video sample-frames clips/ samples/ --count 5
+twat-video encode clips/ --recursive
+twat-video fix-srt subs/ fixed/
+twat-video extract-subtitles films/ more/film.mkv --recursive --output-dir subs/
 ```
 
 `half` and `fps` write beside each source and skip their own output names
 (`-50` and `-24fps` or other rates, respectively). The frame commands accept
-an optional output folder. Each file follows the usual `--dry-run` and
-`--overwrite` rules. If a file fails, the command reports it on stderr,
-continues with the remaining files and exits with status 1.
+an optional output folder. These four never enter subfolders. Each file follows
+the usual `--dry-run` and `--overwrite` rules.
+
+`fix-srt` includes subfolders unless `--recursive=false`. It writes `<name>.fixed.srt` beside each
+file, or the same tree under an output folder. Repair a folder in place with `twat-video fix-srt subs/ subs/ --overwrite`.
+
+`extract-subtitles film.mkv subs/` still writes to `subs/`. With more inputs, name the
+output folder with `--output-dir`. Videos without text tracks are noted and skipped.
+
+## Shrink videos
+
+```bash
+twat-video encode film.mov --auto-crf                 # highest CRF that keeps SSIM 0.97
+twat-video encode film.mov --min-saving 20 --compare  # keep only a faithful, 20% smaller file
+twat-video encode clips/ --recursive                  # run again to continue
+twat-video encode clips/ --replace --overwrite        # originals are gone afterwards
+```
+
+- `--auto-crf` encodes eight seconds from the middle at several CRF values. Change the target with `--min-ssim`.
+- `--compare` rejects an output whose size, length, frame count, picture or sound differs from the original.
+  The picture may have a mean squared error of 13. Change the limit with `--max-mse`.
+- `--min-saving` is a percentage. An output that saves less is discarded with a note, and the exit status stays 0.
+- `--replace` always compares and requires a 10% saving unless `--min-saving` says otherwise. An MP4 is
+  replaced atomically. `clip.mov` is removed only after `clip.mp4` is in place. Symbolic links and files
+  with extra audio, video or subtitle tracks or more than 8 bits per colour are refused.
+
+In a folder, videos already in the chosen codec and finished outputs are skipped. An existing
+output that is unreadable or has another length is an error. Discarded encodes leave no trace, so the next run tries them again.
 
 ## Generate a video
 

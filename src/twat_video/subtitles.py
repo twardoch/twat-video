@@ -10,7 +10,9 @@ from typing import Any
 from twat.common.files import atomic_output, check_output
 
 from twat_video.ffmpeg import CommandResult, ffprobe_json, render
+from twat_video.similarity import VIDEO_SUFFIXES
 
+SUBTITLE_SOURCES = VIDEO_SUFFIXES | {".ts", ".m2ts"}
 TEXT_CODECS = {"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}
 LANGUAGES = {
     "eng": "en", "fre": "fr", "fra": "fr", "ger": "de", "deu": "de", "spa": "es",
@@ -57,6 +59,36 @@ def subtitle_names(stem: str, streams: list[dict[str, Any]]) -> list[str]:
     return names
 
 
+class NoSubtitlesError(ValueError):
+    """A video has no text track that matches the request."""
+
+
+def _tracks(source: Path) -> list[dict[str, Any]]:
+    data = ffprobe_json(source)
+    assert isinstance(data, dict)  # noqa: S101
+    return [s for s in data.get("streams", []) if s.get("codec_type") == "subtitle"]
+
+
+def list_subtitles(input_path: str | Path) -> list[str]:
+    """One line per subtitle track with its codec, language, title and flags."""
+    lines = []
+    for number, track in enumerate(_tracks(Path(input_path))):
+        tags, flags = track.get("tags", {}), track.get("disposition", {})
+        tag = tags.get("language", "")
+        code, codec = language_code(tag), track.get("codec_name", "unknown")
+        parts = [f"{number}: [{codec}] {code}"]
+        if tag and tag != code:
+            parts.append(f"(tag {tag})")
+        if title := tags.get("title"):
+            parts.append(f'"{title}"')
+        names = {"default": "default", "forced": "forced", "hearing_impaired": "sdh"}
+        parts += [name for flag, name in names.items() if flags.get(flag)]
+        if codec not in TEXT_CODECS:
+            parts.append("(not text, needs OCR)")
+        lines.append(" ".join(parts))
+    return lines
+
+
 def extract_subtitles(
     input_path: str | Path,
     output_dir: str | Path | None = None,
@@ -67,9 +99,7 @@ def extract_subtitles(
 ) -> list[CommandResult]:
     """Write text tracks to SRT. Filter with `--lang en,fr` or names like `--lang english`."""
     source = Path(input_path)
-    data = ffprobe_json(source)
-    assert isinstance(data, dict)  # noqa: S101
-    tracks = [s for s in data.get("streams", []) if s.get("codec_type") == "subtitle"]
+    tracks = _tracks(source)
     wanted = None
     if lang:
         items = lang.split(",") if isinstance(lang, str) else lang
@@ -83,7 +113,7 @@ def extract_subtitles(
     ]
     if not chosen:
         msg = f"no matching text subtitle track in {source} (bitmap tracks need OCR)"
-        raise ValueError(msg)
+        raise NoSubtitlesError(msg)
     for _, target in chosen:
         check_output(target, [source], overwrite=overwrite)
     return [
@@ -193,6 +223,7 @@ def fix_srt(
     """Repair overlaps and too-short cues (milliseconds); writes `<name>.fixed.srt`.
 
     Pass the input as output, with `--overwrite`, to repair in place.
+    On the command line both can be folders. Subfolders are included unless `--recursive=false`.
     """
     source = Path(input_path)
     output = Path(output_path or source.with_suffix(".fixed.srt"))

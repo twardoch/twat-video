@@ -30,7 +30,7 @@ email = "adam+github@twardoch.com"
 [project.optional-dependencies]
 reverb = ["pedalboard>=0.9", "numpy>=1.26"]
 similarity = ["numpy>=1.26"]
-image = ["numpy>=1.26", "pillow>=10"]
+image = ["numpy>=1.26", "pillow>=10.1"]
 genai = ["twat-genai[all]>=3.0.0"]
 all = ["twat-video[genai,image,reverb,similarity]"]
 
@@ -60,6 +60,7 @@ twat-video-dub-folder = "twat_video.__main__:cmd_dub_folder"
 twat-video-predub = "twat_video.__main__:cmd_predub"
 twat-video-reverb = "twat_video.__main__:cmd_reverb"
 twat-video-grain = "twat_video.__main__:cmd_grain"
+twat-video-grain-info = "twat_video.__main__:cmd_grain_info"
 twat-video-ken-burns = "twat_video.__main__:cmd_ken_burns"
 twat-video-images-to-video = "twat_video.__main__:cmd_images_to_video"
 twat-video-frame = "twat_video.__main__:cmd_frame"

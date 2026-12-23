@@ -2,7 +2,9 @@
 # this_file: src/twat_video/editing.py
 
 import subprocess
+import tempfile
 from collections.abc import Sequence
+from contextlib import nullcontext
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
@@ -11,9 +13,11 @@ from twat.common.files import check_output
 
 from twat_video.color import VideoColor, color_info
 from twat_video.ffmpeg import EVEN_SIZE, CommandResult, MediaInfo, count_frames, file_arg, media_info, render
+from twat_video.folders import scan_folder
 from twat_video.transform import color_hex
 
 _THUMB = 64  # side of the grey thumbnails used to match frames
+_CLIP_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 
 
 def split_bounds(
@@ -78,13 +82,15 @@ def concat_graph(
     *,
     hold: float = 0.0,
     gap: float = 0.0,
+    title: float = 0.0,
     color: str = "000000",
     frame_filter: str = "",
 ) -> tuple[str, bool]:
     """A filter graph joining clips at the first clip's size and frame rate.
 
     `hold` freezes each clip's first and last frame; `gap` adds a solid `color`
-    interval around it. Returns the graph and whether it has an `[a]` output.
+    interval around it. `title` lengthens the leading interval and shows the image
+    inputs that follow the clips there. Returns the graph and whether it has an `[a]` output.
     """
     first = infos[0]
     width, height, fps = first.width // 2 * 2, first.height // 2 * 2, first.fps
@@ -101,14 +107,18 @@ def concat_graph(
         )
         if hold > 0:
             video += f",tpad=start_mode=clone:start_duration={hold:g}:stop_mode=clone:stop_duration={hold:g}"
-        if gap > 0:
-            video += f",tpad=start_mode=add:start_duration={gap:g}:stop_mode=add:stop_duration={gap:g}:color=0x{color}"
+        if gap + title > 0:
+            video += f",tpad=start_mode=add:start_duration={gap + title:g}:stop_mode=add:stop_duration={gap:g}:color=0x{color}"
+        if title > 0:
+            span = f"between(n,{round(gap * fps)},{round((gap + title) * fps) - 1})"
+            chains.append(f"{video}[c{i}]")
+            video = f"[c{i}][{len(infos) + i}:v]overlay=enable='{span}'"
         chains.append(f"{video}{frame_filter}[v{i}]")
         labels += f"[v{i}]"
         if not audio:
             continue
-        lead = hold + gap
-        whole = (end - start) / info.fps + 2 * lead
+        lead = hold + gap + title
+        whole = (end - start) / info.fps + lead + hold + gap
         if info.has_audio:
             sound = f"[{i}:a:0]"
             if trims:
@@ -161,6 +171,24 @@ def seamless_trims(inputs: Sequence[str | Path], window: int) -> list[tuple[int,
     return trims
 
 
+def title_card(path: Path, text: str, size: tuple[int, int], color: str) -> None:
+    """Write centred text on a transparent image, black or white to suit the background."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont  # noqa: PLC0415
+    except ImportError as exc:
+        msg = "title cards need Pillow: pip install 'twat-video[image]'"
+        raise ImportError(msg) from exc
+    red, green, blue = bytes.fromhex(color)
+    fill = "black" if 0.299 * red + 0.587 * green + 0.114 * blue > 127.5 else "white"  # noqa: PLR2004
+    image = Image.new("RGBA", size)
+    draw = ImageDraw.Draw(image)
+    points = max(1, size[1] // 15)
+    width = draw.textlength(text, ImageFont.load_default(size=points))
+    points = max(1, int(points * min(1, 0.9 * size[0] / max(1, width))))
+    draw.text((size[0] / 2, size[1] / 2), text, fill, ImageFont.load_default(size=points), anchor="mm")
+    image.save(path)
+
+
 def _join(
     output: str | Path,
     inputs: Sequence[str | Path],
@@ -169,18 +197,40 @@ def _join(
     hold: float,
     gap: float,
     color: str | int,
+    title: float = 0,
     overwrite: bool,
     dry_run: bool,
 ) -> CommandResult:
     check_output(output, inputs, overwrite=overwrite)
-    first, signal = color_info(inputs[0]) if gap > 0 else (media_info(inputs[0]), VideoColor())
+    first, signal = color_info(inputs[0]) if gap + title > 0 else (media_info(inputs[0]), VideoColor())
     infos = [first, *(media_info(path) for path in inputs[1:])]
     if not trims and any(info.has_audio for info in infos):
         infos = [replace(info, frames=count_frames(path)) for path, info in zip(inputs, infos, strict=True)]
     graph, audio = concat_graph(
-        infos, trims, hold=hold, gap=gap, color=color_hex(color), frame_filter=signal.frame_filter
+        infos, trims, hold=hold, gap=gap, title=title, color=color_hex(color), frame_filter=signal.frame_filter
     )
     args = [part for path in inputs for part in ("-i", str(path))]
+    names = [f"title{i}.png" for i in range(len(inputs))] if title > 0 else []
+    size = (first.width // 2 * 2, first.height // 2 * 2)
+    with nullcontext(".") if dry_run or not names else tempfile.TemporaryDirectory() as tmp:
+        for path, name in zip(inputs, names, strict=False):
+            args += ["-i", str(Path(tmp) / name)]
+            if not dry_run:
+                title_card(Path(tmp) / name, Path(path).stem, size, color_hex(color))
+        return _render_join(args, graph, signal, output, inputs, audio=audio, overwrite=overwrite, dry_run=dry_run)
+
+
+def _render_join(
+    args: list[str],
+    graph: str,
+    signal: VideoColor,
+    output: str | Path,
+    inputs: Sequence[str | Path],
+    *,
+    audio: bool,
+    overwrite: bool,
+    dry_run: bool,
+) -> CommandResult:
     args = [*signal.hdr, *args, "-filter_complex", graph, "-map", "[v]"]
     args += ["-c:v", "libx264", "-pix_fmt", "yuv420p", *signal.tags, *signal.x264_args()]
     if audio:
@@ -215,6 +265,7 @@ def merge_by_gap(
     *input_paths: str | Path,
     hold: float = 2.0,
     gap: float = 2.0,
+    title: float = 0.0,
     color: str = "000000",
     overwrite: bool = False,
     dry_run: bool = False,
@@ -222,20 +273,23 @@ def merge_by_gap(
     """Hold each clip's first and last frames and add a solid gap at both ends.
 
     The result starts and ends with one gap and has two gaps between clips.
+    With `title` above 0, a card with the filename shows for that many seconds after
+    the first gap of each clip (needs the `image` extra).
     A single directory argument stands for its video files in name order.
     """
     if len(input_paths) == 1 and Path(input_paths[0]).is_dir():
         input_paths = tuple(
-            sorted(
-                p for p in Path(input_paths[0]).iterdir()
-                if p.suffix.lower() in {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
-                and p.resolve() != Path(output_path).resolve()
-            )
-        )  # fmt: skip
+            path
+            for path in scan_folder(input_paths[0], _CLIP_SUFFIXES)
+            if path.resolve() != Path(output_path).resolve()
+        )
+    if title < 0:
+        msg = f"title must not be negative, got {title}"
+        raise ValueError(msg)
     if not input_paths:
         msg = "no input clips found"
         raise ValueError(msg)
     return _join(
-        output_path, input_paths, None, hold=hold, gap=gap, color=color,
+        output_path, input_paths, None, hold=hold, gap=gap, title=title, color=color,
         overwrite=overwrite, dry_run=dry_run,
     )  # fmt: skip

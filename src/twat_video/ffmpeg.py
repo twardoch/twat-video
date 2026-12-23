@@ -3,7 +3,7 @@
 
 import json
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -41,6 +41,7 @@ class MediaInfo:
     has_video: bool
     has_audio: bool
     audio_codec: str = ""
+    video_codec: str = ""
     frames: int = 0
     audio_duration: float = 0.0  # the sound's own length, for audio sources
 
@@ -50,6 +51,11 @@ class MediaInfo:
             msg = "cannot determine video stream duration"
             raise RuntimeError(msg)
         return self.duration
+
+
+def skipped(note: str) -> CommandResult:
+    """A result without outputs that says why nothing was written."""
+    return CommandResult([], 0, "", note)
 
 
 def run_command(command: Sequence[str], *, dry_run: bool = False) -> CommandResult:
@@ -80,10 +86,14 @@ def render(
     *,
     inputs: Sequence[str | Path] = (),
     expected_frames: int | None = None,
+    accept: Callable[[Path], None] | None = None,
     overwrite: bool = False,
     dry_run: bool = False,
 ) -> CommandResult:
-    """Run ffmpeg `args` writing one output file, guarding existing files."""
+    """Run ffmpeg `args` writing one output file, guarding existing files.
+
+    `accept` sees the finished file before it is published and raises to discard it.
+    """
     target = Path(output)
     args = [file_arg(arg) if i and args[i - 1] == "-i" else arg for i, arg in enumerate(args)]
     if dry_run:
@@ -98,6 +108,8 @@ def render(
             if expected_frames is not None and (written := count_frames(temp)) != expected_frames:
                 msg = f"output has {written} frames, expected {expected_frames}: {target}"
                 raise RuntimeError(msg)
+            if accept is not None:
+                accept(temp)
     return replace(result, command=[*result.command[:-1], file_arg(target)], outputs=(target,))
 
 
@@ -172,6 +184,7 @@ def parse_media_info(data: dict[str, Any]) -> MediaInfo:
         has_audio=audio is not None,
         audio_duration=stream_duration(audio, data) or 0.0,
         audio_codec=(audio or {}).get("codec_name", ""),
+        video_codec=(video or {}).get("codec_name", ""),
     )
 
 
