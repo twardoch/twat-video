@@ -249,3 +249,26 @@ def test_generate_when_backend_only_quotes_then_print_quote_and_fail(
     streams = capsys.readouterr()
     assert stop.value.code == 1 and not streams.out
     assert "quote-001" in streams.err and '"credits": 20' in streams.err and "hidden" not in streams.err
+
+
+@pytest.mark.parametrize("job_id", [None, "t2v:next"])
+@pytest.mark.parametrize("command", ["generate", "query"])
+def test_job_when_part_failed_then_keep_paths_report_and_fail(
+    api: SimpleNamespace, capsys: pytest.CaptureFixture[str], command: str, job_id: str | None
+) -> None:
+    result = api.query.return_value
+    result.job_id, result.raw = job_id, {"failures": ["Job 2: policy"], "token": "hidden"}
+    with pytest.raises(SystemExit, match=r"^1$"):
+        dispatch(*{"generate": ("generate", "sky", "--backend=mixed"), "query": ("query", "mixed", "first")}[command])
+    out, err = capsys.readouterr()
+    assert out == "a.mp4\nb.mp4\n" and "Job 2: policy" in err and "hidden" not in err
+    assert ("twat-video query mixed t2v:next" in err) is bool(job_id)
+
+
+def test_query_when_partly_finished_then_keep_paths_and_collection_command(
+    api: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    api.query.return_value.job_id = "t2v:next"
+    dispatch("query", "mixed", "first")
+    out, err = capsys.readouterr()
+    assert out == "a.mp4\nb.mp4\n" and "twat-video query mixed t2v:next" in err

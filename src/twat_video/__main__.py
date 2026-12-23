@@ -88,6 +88,24 @@ def _preview(func: Callable[..., Any], result: Any, args: tuple[Any, ...], kwarg
     sys.stderr.write(json.dumps(request, ensure_ascii=False, default=str) + "\n")
 
 
+def _report(result: Any) -> None:
+    """Print saved paths on stdout and everything unfinished on stderr."""
+    for path in result.files:
+        sys.stdout.write(f"{path}\n")
+    failures = result.raw.get("failures", ())
+    for failure in failures:
+        sys.stderr.write(f"{failure}\n")
+    if result.job_id:
+        command = shlex.join(["twat-video", "query", result.backend, result.job_id])
+        sys.stderr.write(f"Job pending. Collect with {command}\n")
+    elif not result.files:
+        # Pika answers with a quote that needs approval. Other raw fields can hold credentials.
+        reply = {key: result.raw[key] for key in ("quote", "request_id") if key in result.raw}
+        sys.stderr.write(f"{result.backend} returned no video. {json.dumps(reply) if reply else ''}".rstrip() + "\n")
+    if failures or not result.files:
+        sys.exit(1)
+
+
 def _command(func: Callable[..., Any]) -> Callable[..., Any]:
     """Keep the library signature while formatting results for the CLI."""
 
@@ -107,14 +125,7 @@ def _command(func: Callable[..., Any]) -> Callable[..., Any]:
             if kwargs.get("dry_run"):
                 _preview(func, result, args, kwargs)
                 return None
-            if result.job_id and not result.files:
-                command = shlex.join(["twat-video", "query", result.backend, result.job_id])
-                error(f"Job pending. Collect with {command}")
-            if not result.files:
-                # Pika answers with a quote that needs approval. Other raw fields can hold credentials.
-                reply = {key: result.raw[key] for key in ("quote", "request_id") if key in result.raw}
-                error(f"{result.backend} returned no video. {json.dumps(reply) if reply else ''}".rstrip())
-            return "\n".join(map(str, result.files))
+            return _report(result)
         return _show(result)
 
     return run

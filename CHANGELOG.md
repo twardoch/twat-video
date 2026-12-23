@@ -41,7 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   videos in name order. Each command reports failures and finishes the folder before exiting.
 - Discover video backends and models with `backends` and `models`. Models that a backend labels as
   image or audio are hidden. An empty `--backend` is an error. A reply without a video,
-  such as a Pika quote, is printed on stderr and exits with status 1. Use `query`
+  such as a Pika quote, is printed on stderr and exits with status 1. When only part of a job
+  fails, saved paths stay on stdout, the failures go to stderr and the exit status is 1. Use `query`
   to collect a pending job without submitting it again. Each command also has
   a standalone `twat-video-<verb>` script.
 - Verbs ported from personal video scripts: `half`, `mask-half`, `negate`, `shorten`, `in-out`,
