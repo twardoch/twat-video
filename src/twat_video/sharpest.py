@@ -10,6 +10,7 @@ from twat.common.files import atomic_output, check_output
 
 from twat_video.color import color_info
 from twat_video.ffmpeg import EVEN_SIZE, CommandResult, file_arg
+from twat_video.rates import real_rate
 from twat_video.transform import default_output
 
 
@@ -75,11 +76,12 @@ def framedrop(
     if not dry_run:
         _numpy()  # fail before the encoder creates an output file
     info, color = color_info(input_path)
-    rate = info.fps * keep / window if keep_duration else info.fps
+    fps = real_rate(input_path, info.fps)
+    rate = fps * keep / window if keep_duration else fps
     size = f"{info.width}x{info.height}"
     decode = [
         "ffmpeg", "-hide_banner", "-v", "error", "-nostdin", "-i", file_arg(input_path),
-        "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+        "-map", "0:v:0", *([] if fps == info.fps else ["-r", f"{fps:.8g}"]), "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
     ]  # fmt: skip
     encode = [
         "ffmpeg", "-hide_banner", "-v", "error", "-y" if overwrite or not dry_run else "-n",

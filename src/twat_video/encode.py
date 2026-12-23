@@ -17,12 +17,12 @@ from twat_video.ffmpeg import (
     file_arg,
     has_one_frame,
     media_info,
-    rate_drops_frames,
     render,
     run_ffmpeg,
     skipped,
 )
 from twat_video.quality import MAX_MSE, choose_crf, compare_videos
+from twat_video.rates import keep_frames
 
 AUDIO_MODES = ("auto", "copy", "aac", "none")
 
@@ -242,8 +242,6 @@ def encode_video(
     if codec == "h265" and source.is_file() and has_one_frame(source):
         # x265 can give a lone frame no valid time, unless B-frames are off.
         preset = with_options(preset, extra=(*preset.extra, "-bf", "0"))
-    if source.is_file() and rate_drops_frames(source):
-        preset = with_options(preset, extra=(*preset.extra, "-enc_time_base", "demux"))
     sizing = target_size is not None
     info = None
     if sizing or source.is_file():
@@ -260,7 +258,8 @@ def encode_video(
         bitrate = video_bitrate(target_size, info.require_duration(), kbps, info.audio_duration)
     if auto_crf:
         preset = _with_auto_crf(preset, source, min_ssim=min_ssim, dry_run=dry_run)
-    args = [*head, *video_args(preset, bitrate=bitrate), *tail]
+    video = keep_frames(video_args(preset, bitrate=bitrate), source, output)
+    args = [*head, *video, *tail]
 
     accept = _acceptance(source, min_saving=min_saving, compare=compare, audio=audio != "none", max_mse=max_mse)
 
@@ -273,7 +272,7 @@ def encode_video(
     if bitrate and codec != "av1":
         with nullcontext(".") if dry_run else tempfile.TemporaryDirectory() as tmp:
             log = str(Path(tmp) / "pass")
-            first = ["-i", file_arg(source), "-map", "0:V:0", *video_args(preset, bitrate=bitrate), "-an"]
+            first = ["-i", file_arg(source), "-map", "0:V:0", *video, "-an"]
             analysis = run_ffmpeg(
                 [*first, "-pass", "1", "-passlogfile", log, "-f", "null", os.devnull], dry_run=dry_run
             )

@@ -11,6 +11,7 @@ from twat.common.files import check_output
 from twat_video import ffmpeg
 from twat_video.color import VideoColor, color_info
 from twat_video.ffmpeg import EVEN_SIZE, CommandResult, count_frames, media_info, render  # noqa: F401  # re-export count_frames
+from twat_video.rates import keep_frames
 from twat_video.transform import default_output
 
 
@@ -107,7 +108,7 @@ def reverse_video(
     info, color = (None, VideoColor()) if dry_run and not source.is_file() else color_info(source)
     total, regular = _timeline(source, info.fps) if info else (0, True)
     step = max(1, int(chunk * info.fps)) if info else 1
-    video = _reverse_filter(ext, color)
+    video = keep_frames(_reverse_filter(ext, color), source, output)
     audio = not no_audio and ext != ".gif" and (info is None or info.has_audio)
     if not regular or ".gif" in {source.suffix.lower(), ext}:
         warnings.warn("Reversing in one pass, the entire video must fit in memory", RuntimeWarning, stacklevel=2)
@@ -122,10 +123,11 @@ def reverse_video(
         work = Path(tmp)
         # One decode, with a lossless keyframe at every possible segment boundary.
         cuts = range(step, total, step)
+        pieces = work / "%d.nut"
         split = ffmpeg.run_ffmpeg([
-            "-i", ffmpeg.file_arg(source), "-map", "0:v:0", "-fps_mode", "passthrough",
+            "-i", ffmpeg.file_arg(source), "-map", "0:v:0", *keep_frames(["-fps_mode", "passthrough"], source, pieces),
             "-c:v", "ffv1", "-g", "1", "-f", "segment", "-segment_frames", ",".join(map(str, cuts)),
-            "-reset_timestamps", "1", str(work / "%d.nut"),
+            "-reset_timestamps", "1", str(pieces),
         ], dry_run=dry_run)  # fmt: skip
         listing = work / "list.txt"
         suffix = ".webm" if ext == ".webm" else ".mp4"
@@ -164,4 +166,5 @@ def shorten(
         "-i", str(input_path), "-vf", EVEN_SIZE, "-frames:v", str(frames),
         "-fps_mode", "passthrough", "-crf", "18", "-c:a", "libopus" if Path(output).suffix.lower() == ".webm" else "copy",
     ]  # fmt: skip
+    args = keep_frames(args, input_path, output)
     return render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run, expected_frames=frames)

@@ -15,9 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `%d` or `*` in them, skips hidden files, and fails if an image cannot be read instead of leaving it out.
 - `encode --codec av1` uses libaom when FFmpeg has no SVT-AV1, as in some Windows builds, and says so
   when it has neither.
-- `encode` no longer drops frames of a video that states too low a frame rate, such as an MKV cut or copied
-  without re-encoding in which one frame stays on screen for a while. If you encoded such files with an
-  earlier version, encode them again with `--overwrite`.
+- Commands that re-encode no longer lose frames, or give several the same time, when a video states too low
+  a frame rate. An example is an MKV cut or copied without re-encoding in which one frame stays on screen for
+  a while. This covers `encode`, `negate`, `crop-scale`, `half`, `mask-half`, `grain`, `in-out` with fades only,
+  `shorten`, `reverse`, `split-parts` and `predub`. If you converted such files with an earlier version, do it
+  again with `--overwrite`. Commands for videos with a steady rate are unchanged.
+- `concat`, `merge-by-gap` and `framedrop` use the real frame rate of a video with a held frame instead of its
+  average, which lost or slowed down frames. `concat --window` cuts such clips at the frames it compared.
+- `predub` keeps the part of the picture after a held frame, which FFmpeg 9.1 could cut off.
 - Names, tags and errors from FFmpeg are read as UTF-8, so non-English ones survive on Windows.
 
 ## [3.0.1] - 2026-12-23

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from twat_video.ffmpeg import EVEN_SIZE, CommandResult, media_info, render
 from twat_video.noise import analyze_grain
+from twat_video.rates import keep_frames
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"}
 # preset -> (noise strength, saturation)
@@ -44,7 +45,7 @@ def grain(
         "-tune", "film", "-x264opts", "no-dct-decimate=1:no-fast-pskip=1", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k",
     ]  # fmt: skip
-    return render(args, output, inputs=[source], overwrite=overwrite, dry_run=dry_run)
+    return render(keep_frames(args, source, output), output, inputs=[source], overwrite=overwrite, dry_run=dry_run)
 
 
 @dataclass(frozen=True)

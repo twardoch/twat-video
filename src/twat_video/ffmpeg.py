@@ -155,23 +155,6 @@ def has_one_frame(path: str | Path) -> bool:
     return listing.count("size=") == 1
 
 
-def rate_drops_frames(path: str | Path) -> bool:
-    """Whether FFmpeg would drop frames that share a tick of the frame rate it assumes.
-
-    An MKV copied from another file can carry its average rate, which a held frame lowers.
-    """
-    data = json.loads(run_command([
-        "ffprobe", "-v", "error", "-select_streams", "V:0", "-show_entries",
-        "stream=r_frame_rate:packet=pts_time,flags", "-of", "json", file_arg(path),
-    ]).stdout)  # fmt: skip
-    streams, packets = data.get("streams", []), data.get("packets", [])
-    rate = _rate(streams[0].get("r_frame_rate", "0/1")) if streams else 0.0
-    times = {float(p["pts_time"]) for p in packets if "pts_time" in p and "D" not in p.get("flags", "")}
-    # Counting from the first frame keeps rounded times away from the middle between two ticks.
-    first = min(times, default=0.0)
-    return bool(rate) and len({round((time - first) * rate) for time in times}) < len(times)
-
-
 def _rate(value: str) -> float:
     top, _, bottom = value.partition("/")
     return float(top) / float(bottom or 1) if float(bottom or 1) else 0.0

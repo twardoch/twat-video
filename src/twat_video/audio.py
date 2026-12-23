@@ -7,6 +7,7 @@ from pathlib import Path
 from twat.common.files import check_output
 
 from twat_video.ffmpeg import EVEN_SIZE, CommandResult, media_info, render
+from twat_video.rates import drops_frames, keep_frames
 from twat_video.transform import default_output
 
 
@@ -94,6 +95,9 @@ def predub(
     if audio <= 0:
         msg = "audio needs a known duration"
         raise ValueError(msg)
-    args = mux_args(video_path, audio_path, video_filter=f"setpts={audio / video:.8g}*PTS")
+    # FFmpeg 9.1 can end the output at a held frame with -shortest. Both tracks have the same length anyway.
+    shortest = not drops_frames(video_path, info.fps)
+    args = mux_args(video_path, audio_path, video_filter=f"setpts={audio / video:.8g}*PTS", shortest=shortest)
     output = output_path or default_output(video_path, "_predub")
+    args = keep_frames(args, video_path, output)
     return render(args, output, inputs=[video_path, audio_path], overwrite=overwrite, dry_run=dry_run)

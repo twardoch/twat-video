@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from twat_video.ffmpeg import EVEN_SIZE, CommandResult, media_info, render
+from twat_video.rates import keep_frames
 
 Measure = str | int
 
@@ -199,7 +200,9 @@ def crop_scale(
         )
     output = output_path or default_output(input_path, "_cropscale")
     args = ["-i", str(input_path), "-vf", chain, "-c:a", "copy"]
-    return render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run)
+    return render(
+        keep_frames(args, input_path, output), output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run
+    )
 
 
 def half(
@@ -219,7 +222,9 @@ def half(
         "-i", str(input_path), "-map", "0:V:0", "-map", "0:a?",
         "-vf", chain, "-pix_fmt", "yuv420p", "-c:a", "copy",
     ]  # fmt: skip
-    return render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run)
+    return render(
+        keep_frames(args, input_path, output), output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run
+    )
 
 
 def color_hex(value: str | int) -> str:
@@ -257,7 +262,9 @@ def mask_half(
         suffix = f"_{hex_color}_{side.lower()}"
     output = output_path or default_output(input_path, suffix)
     args = ["-i", str(input_path), "-vf", f"{chain},{EVEN_SIZE}", "-c:a", "copy"]
-    return render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run)
+    return render(
+        keep_frames(args, input_path, output), output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run
+    )
 
 
 def negate(
@@ -270,4 +277,6 @@ def negate(
     """Invert the colours of a video."""
     output = output_path or default_output(input_path, "_neg")
     args = ["-i", str(input_path), "-vf", f"negate,{EVEN_SIZE}", "-c:a", "copy"]
-    return render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run)
+    return render(
+        keep_frames(args, input_path, output), output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run
+    )

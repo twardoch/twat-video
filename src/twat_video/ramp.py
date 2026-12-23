@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from twat_video.ffmpeg import EVEN_SIZE, CommandResult, count_frames, media_info, render
+from twat_video.rates import keep_frames
 from twat_video.transform import color_hex, default_output
 
 
@@ -116,7 +117,8 @@ def in_out(
         or (end_frames and end_speed != mid_speed)
     )
     filters = []
-    if changes_speed or fps is not None:
+    retimes = changes_speed or fps is not None
+    if retimes:
         info = media_info(input_path, exact=True)
         rate, total = fps or info.fps, info.frames
         # On short clips the ending transition takes precedence, as in the source.
@@ -140,4 +142,6 @@ def in_out(
     output = output_path or default_output(input_path, "_inout")
     codec = "libopus" if Path(output).suffix.lower() == ".webm" else "aac"
     args += ["-an"] if mute else ["-map", "0:a:0?", "-c:a", codec]
+    if not retimes:  # the fps filter spaces the frames of a ramp evenly
+        args = keep_frames(args, input_path, output)
     return render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run)

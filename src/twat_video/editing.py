@@ -14,6 +14,7 @@ from twat.common.files import check_output
 from twat_video.color import VideoColor, color_info
 from twat_video.ffmpeg import EVEN_SIZE, CommandResult, MediaInfo, count_frames, file_arg, media_info, render
 from twat_video.folders import scan_folder
+from twat_video.rates import drops_frames, keep_frames, real_rate
 from twat_video.titles import title_card
 from twat_video.transform import color_hex
 
@@ -64,10 +65,11 @@ def split_parts(
     targets = [folder / f"{source.stem}_{i:0{width}d}{source.suffix}" for i in range(1, len(bounds) + 1)]
     for target in targets:
         check_output(target, [source], overwrite=overwrite)
+    timing = keep_frames(["-fps_mode", "passthrough"], source, source)
     results = []
     for (start, end), target in zip(bounds, targets, strict=True):
         video = f"trim=start_frame={start}:end_frame={end},{EVEN_SIZE}"
-        args = ["-i", str(source), "-vf", video, "-crf", "18", "-fps_mode", "passthrough"]
+        args = ["-i", str(source), "-vf", video, "-crf", "18", *timing]
         # Rebase packets after encoding. FFmpeg 7.0's setpts filter clears the last frame's duration.
         args += ["-bsf:v", "setts=pts=PTS-STARTPTS:dts=DTS-STARTPTS"]
         if info.has_audio:
@@ -86,15 +88,16 @@ def concat_graph(
     title: float = 0.0,
     color: str = "000000",
     frame_filter: str = "",
+    rate: float | None = None,
 ) -> tuple[str, bool]:
-    """A filter graph joining clips at the first clip's size and frame rate.
+    """A filter graph joining clips at the first clip's size and frame rate, or at `rate`.
 
     `hold` freezes each clip's first and last frame; `gap` adds a solid `color`
     interval around it. `title` lengthens the leading interval and shows the image
     inputs that follow the clips there. Returns the graph and whether it has an `[a]` output.
     """
     first = infos[0]
-    width, height, fps = first.width // 2 * 2, first.height // 2 * 2, first.fps
+    width, height, fps = first.width // 2 * 2, first.height // 2 * 2, rate or first.fps
     audio = any(info.has_audio for info in infos)
     chains, labels = [], ""
     for i, info in enumerate(infos):
@@ -152,6 +155,8 @@ def thumbnails(path: str | Path) -> list[bytes]:
         "ffmpeg", "-v", "error", "-nostdin", "-i", file_arg(path), "-map", "0:v:0",
         "-vf", f"scale={_THUMB}:{_THUMB},format=gray", "-f", "rawvideo", "-",
     ]  # fmt: skip
+    if drops_frames(path, media_info(path).fps):  # number the frames as the trim filter does
+        command[-1:-1] = ["-fps_mode", "passthrough"]
     done = subprocess.run(command, capture_output=True, check=False)  # noqa: S603
     if done.returncode:
         raise RuntimeError(done.stderr.decode(errors="replace").strip())
@@ -191,8 +196,9 @@ def _join(
     if not trims and any(info.has_audio for info in infos):
         infos = [replace(info, frames=count_frames(path)) for path, info in zip(inputs, infos, strict=True)]
     graph, audio = concat_graph(
-        infos, trims, hold=hold, gap=gap, title=title, color=color_hex(color), frame_filter=signal.frame_filter
-    )
+        infos, trims, hold=hold, gap=gap, title=title, color=color_hex(color), frame_filter=signal.frame_filter,
+        rate=real_rate(inputs[0], first.fps),
+    )  # fmt: skip
     args = [part for path in inputs for part in ("-i", str(path))]
     names = [f"title{i}.png" for i in range(len(inputs))] if title > 0 else []
     size = (first.width // 2 * 2, first.height // 2 * 2)
