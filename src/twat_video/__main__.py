@@ -3,17 +3,21 @@
 
 import functools
 import json
+import re
 import shlex
 import sys
 from collections.abc import Callable
 from inspect import signature
+from pathlib import Path
 from typing import Any
 
 from twat.common.cli import error, run_cli
+from twat.common.files import check_output
 
 import twat_video as video
 from twat_video import genai
 from twat_video.ffmpeg import stream_duration
+from twat_video.similarity import VIDEO_SUFFIXES
 
 
 def _show(result: object) -> object:
@@ -27,14 +31,57 @@ def _show(result: object) -> object:
     return result
 
 
+def _folder(func: Callable[..., Any], *args: Any, **kwargs: Any) -> object:
+    """Run a single-file command for each video in a folder, reporting all failures."""
+    options = signature(func).bind(*args, **kwargs).arguments
+    raw_input = options.pop("input_path")
+    if not raw_input or not (folder := Path(raw_input)).is_dir():
+        return func(*args, **kwargs)
+    if options.get("output_path") is not None:
+        msg = "an output path cannot be used with a folder"
+        raise ValueError(msg)
+    inputs = sorted(
+        path
+        for path in folder.iterdir()
+        if path.suffix.lower() in VIDEO_SUFFIXES
+        and path.is_file()
+        and not (func is video.half and path.stem.endswith("-50"))
+        and not (func is video.change_fps and re.search(r"-\d+(?:\.\d+)?(?:e[+-]\d+)?fps$", path.stem))
+    )
+    dry_run = options.pop("dry_run", False)
+    overwrite = options.get("overwrite", False)
+    failures = 0
+    for source in inputs:
+        try:
+            # Preview replacements first because an output may alias another input.
+            result = func(source, dry_run=dry_run or overwrite, **options)
+            if overwrite:
+                for step in result if isinstance(result, list) else [result]:
+                    for target in step.outputs:
+                        if target.exists():
+                            check_output(target, inputs, overwrite=True)
+                if not dry_run:
+                    result = func(source, **options)
+        except (OSError, ValueError, RuntimeError) as exc:
+            failures += 1
+            sys.stderr.write(f"Error: {source}: {exc}\n")
+        else:
+            sys.stdout.write(f"{_show(result)}\n")
+    if failures:
+        msg = f"{failures} inputs failed"
+        raise RuntimeError(msg)
+    return None
+
+
 def _preview(func: Callable[..., Any], result: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
     """Show the planned request without provider payloads, extra values or signed URLs."""
     request = signature(func).bind(*args, **kwargs).arguments
     request.update(backend=result.backend, operation=result.operation)
     if "params" in request:
         request["params"] = sorted(request["params"])
-    if "://" in str(request.get("image", "")):
-        request["image"] = "<URL>"
+    for key in ("image", "last_frame"):
+        if "://" in str(request.get(key, "")):
+            request[key] = "<URL>"
     sys.stderr.write(json.dumps(request, ensure_ascii=False, default=str) + "\n")
 
 
@@ -47,6 +94,8 @@ def _command(func: Callable[..., Any]) -> Callable[..., Any]:
             error("The command determines the operation. Omit --operation.", code=2)
         if func is video.animate_image and "images" in kwargs:
             error("Use animate IMAGE without --images.", code=2)
+        if func in (video.half, video.change_fps, video.first_last_frames, video.sample_frames):
+            return _show(_folder(func, *args, **kwargs))
         try:
             result = func(*args, **kwargs)
         except genai.MissingBackendError as exc:

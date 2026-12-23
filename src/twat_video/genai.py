@@ -102,6 +102,7 @@ def animate_image(
     image: str | Path,
     prompt: str,
     *,
+    last_frame: str | Path | None = None,
     backend: str | None = None,
     model: str | None = None,
     output: str | Path | None = None,
@@ -114,11 +115,11 @@ def animate_image(
     seed: int | None = None,
     **params: Any,
 ) -> MediaResult:
-    """Animate one image path or URL using a motion prompt."""
+    """Animate one image path or URL, optionally ending on a second image."""
     result: MediaResult = _api().generate(
         "i2v",
         prompt,
-        images=(image,),
+        images=(image,) if last_frame is None else (image, last_frame),
         backend=_backend(backend),
         model=model,
         output=output,

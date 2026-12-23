@@ -77,6 +77,23 @@ Input aliases are rejected even with `--overwrite`. To repair subtitles in place
 `reverse` uses temporary disk space for lossless chunks and checks the decoded frame count before publishing.
 GIFs, variable frame rates and unreliable timestamps trigger a warning because the whole video must fit in memory.
 
+## Process a folder
+
+These four commands process videos in filename order without entering subfolders.
+
+```bash
+twat-video half clips/ --sharpen --dry-run
+twat-video fps clips/ --fps 24 --retime
+twat-video first-last clips/ stills/
+twat-video sample-frames clips/ samples/ --count 5
+```
+
+`half` and `fps` write beside each source and skip their own output names
+(`-50` and `-24fps` or other rates, respectively). The frame commands accept
+an optional output folder. Each file follows the usual `--dry-run` and
+`--overwrite` rules. If a file fails, the command reports it on stderr,
+continues with the remaining files and exits with status 1.
+
 ## Generate a video
 
 Install the `genai` extra and choose a backend that supports text to video
@@ -90,7 +107,11 @@ twat-video models chutes
 export TWAT_VIDEO_BACKEND=chutes
 twat-video generate --prompt "Waves at dusk" --output waves.mp4 --dry-run
 twat-video-animate beach.png --prompt "The tide rolls in" --output tide.mp4 --dry-run
+twat-video animate low.png --last_frame high.png --model wan-flf2v --prompt "Rising tide" --dry-run
 ```
+
+For models that take two images, `--last_frame` sets the final frame
+(`animate_image(..., last_frame="high.png")` in Python). Omit it to send only the first image.
 
 The preview shows common options and the names of extra options. It omits
 image URLs, extra option values and the raw backend response.

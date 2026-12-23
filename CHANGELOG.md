@@ -35,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generate video from text or a still image with `generate` and `animate`
   (`generate_video` and `animate_image` in Python). Select a backend with
   `--backend` or `TWAT_VIDEO_BACKEND`. The `genai` extra installs `twat-genai[all]>=3.0.0`.
+- Use `animate --last_frame IMAGE` or `animate_image(..., last_frame=...)` for
+  models that need both frames, including Chutes `wan-flf2v`.
+- Pass a folder to `half`, `fps`, `first-last` or `sample-frames` to process
+  videos in name order. Each command reports failures and finishes the folder before exiting.
 - Discover video backends and models with `backends` and `models`. Models that a backend labels as
   image or audio are hidden. An empty `--backend` is an error. A reply without a video,
   such as a Pika quote, is printed on stderr and exits with status 1. Use `query`

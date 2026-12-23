@@ -93,6 +93,85 @@ def test_error_when_output_exists_then_message_without_traceback(tmp_path: Path)
     assert "exists" in result.stderr and "Traceback" not in result.stderr
 
 
+@pytest.mark.parametrize(
+    ("verb", "options", "own_output"),
+    [
+        ("half", ("--sharpen",), "old-50.mp4"),
+        ("fps", ("--fps", "12", "--retime"), "old-24fps.mp4"),
+        ("first-last", (), None),
+        ("sample-frames", ("--count", "1"), None),
+    ],
+)
+def test_batch_verb_when_folder_then_processes_shallow_videos_in_name_order(
+    tmp_path: Path,
+    clips: dict[str, Path],
+    verb: str,
+    options: tuple[str, ...],
+    own_output: str | None,
+) -> None:
+    folder = tmp_path / verb
+    folder.mkdir()
+    first = folder / "a.mp4"
+    second = folder / "b.MOV"
+    first.write_bytes(clips["silent"].read_bytes())
+    second.write_bytes(clips["silent"].read_bytes())
+    nested = folder / "nested"
+    nested.mkdir()
+    (nested / "nested.mp4").write_bytes(clips["silent"].read_bytes())
+    (folder / "notes.txt").write_text("not video")
+    if own_output:
+        (folder / own_output).write_bytes(clips["silent"].read_bytes())
+
+    result = _run(verb, str(folder), *options, "--dry-run")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.index(str(first)) < result.stdout.index(str(second))
+    assert str(nested / "nested.mp4") not in result.stdout
+    assert str(folder / "notes.txt") not in result.stdout
+    if own_output:
+        assert str(folder / own_output) not in result.stdout
+
+
+def test_batch_verb_when_outputs_exist_then_reports_every_failure(tmp_path: Path) -> None:
+    for name in ("a", "b"):
+        (tmp_path / f"{name}.mp4").touch()
+        (tmp_path / f"{name}-50.mp4").touch()
+
+    result = _run("half", str(tmp_path), "--sharpen")
+
+    assert result.returncode == 1
+    assert str(tmp_path / "a-50.mp4") in result.stderr
+    assert str(tmp_path / "b-50.mp4") in result.stderr
+    assert "2 inputs failed" in result.stderr
+
+
+@pytest.mark.parametrize("verb", ["half", "fps"])
+def test_batch_verb_when_explicit_output_then_refuses_one_target_for_folder(tmp_path: Path, verb: str) -> None:
+    result = _run(verb, str(tmp_path), str(tmp_path / "one.mp4"), "--dry-run")
+
+    assert result.returncode == 1
+    assert "output path" in result.stderr.lower()
+
+
+@pytest.mark.parametrize(("verb", "suffix"), [("half", "-50.mp4"), ("first-last", "-0.png")])
+def test_batch_verb_when_output_aliases_another_input_then_preserves_input(
+    tmp_path: Path, clips: dict[str, Path], verb: str, suffix: str
+) -> None:
+    first = tmp_path / "a.mp4"
+    second = tmp_path / "b.mp4"
+    first.write_bytes(clips["silent"].read_bytes())
+    second.write_bytes(clips["silent"].read_bytes())
+    (tmp_path / f"a{suffix}").symlink_to(second)
+
+    result = _run(verb, str(tmp_path), "--overwrite")
+
+    assert result.returncode == 1
+    assert "also an input" in result.stderr
+    assert second.read_bytes() == clips["silent"].read_bytes()
+    assert (tmp_path / f"b{suffix}").stat().st_size
+    assert str(tmp_path / f"b{suffix}") in result.stdout
+
+
 def test_import_when_only_core_dependencies_then_works() -> None:
     code = (
         "import sys\n"

@@ -55,3 +55,15 @@ on FFmpeg 7.0. An additional 7.0 check reproduced the existing
 Both uvx Ruff gates passed on 28 files and mypy passed on the source tree.
 Offline `uvx hatch test` stopped before collection because the cache only
 has twat through 2.7.21 and the project requires 3.0.0 or later.
+
+## Final review I7 and I8
+
+Reproduced missing folder traversal and the missing second animation image
+before the fixes. Tested all four folder commands with valid and corrupt clips,
+including an output symlink pointing to another input. Checked both Chutes
+image payloads offline with submission blocked.
+
+With the host checkout on `PYTHONPATH` and pytest plugin autoload disabled,
+`python -m pytest -q` passed 257 tests. Both uvx Ruff gates and mypy passed.
+The sandbox blocked the default uv cache lock for `uvx hatch test`, and the
+writable offline cache lacked Hatch.

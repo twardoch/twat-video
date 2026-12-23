@@ -106,6 +106,23 @@ def test_animate_uses_default_backend_and_keeps_image_literal(
     assert capsys.readouterr().out == "a.mp4\nb.mp4\n"
 
 
+def test_animate_forwards_last_frame_as_second_image(api: SimpleNamespace, capsys: pytest.CaptureFixture) -> None:
+    first = "https://example.invalid/first.png"
+    last = "https://example.invalid/last.png?sig=private-last"
+    api.generate.return_value.files = ()
+    dispatch(
+        "animate",
+        first,
+        "pan",
+        "--backend=motion",
+        f"--last-frame={last}",
+        "--dry-run",
+    )
+    assert api.generate.call_args.kwargs["images"] == (first, last)
+    out, err = capsys.readouterr()
+    assert not out and err.count("<URL>") == 2 and "private-last" not in err
+
+
 def test_python_adapters_return_original_result(api: SimpleNamespace) -> None:
     options = {"nested": [False, None]}
     assert twat_video.generate_video("fog", backend="mixed", custom=options) is api.generate.return_value
