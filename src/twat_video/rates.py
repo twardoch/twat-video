@@ -12,7 +12,7 @@ from collections.abc import Collection
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
-from statistics import mean, median
+from statistics import mean, median_low
 
 from twat_video.ffmpeg import file_arg, parse_rate, run_command, run_ffmpeg
 
@@ -57,7 +57,7 @@ def _collide(times: Collection[float], rate: float) -> bool:
 def _steady_rate(times: Collection[float]) -> Fraction | None:
     """The common rate nearest to the usual gap between frames, or a higher one, that keeps them all."""
     gaps = [b - a for a, b in pairwise(sorted(times))]
-    usual = median(gaps)
+    usual = median_low(gaps)  # always a real gap, so the mean below has data
     estimate = 1 / mean(gap for gap in gaps if abs(gap - usual) <= usual / 4)
     nearest = min(_COMMON_RATES, key=lambda rate: abs(rate - estimate))
     return next((rate for rate in _COMMON_RATES if rate >= nearest and not _collide(times, float(rate))), None)

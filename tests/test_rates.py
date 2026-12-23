@@ -279,3 +279,23 @@ def test_concat_when_clip_has_a_fast_burst_then_keeps_every_frame(tmp_path: Path
     source, _ = burst
     concat(tmp_path / "out.mp4", source)
     assert different(tmp_path / "out.mp4") == pytest.approx(different(source), abs=2)
+
+
+@pytest.mark.parametrize(
+    "times", [[0, 1 / 60, 2 / 60, 7 / 60, 17 / 60], [n * 0.5 + d for n in range(4) for d in (0, 1 / 60)]]
+)
+def test_steady_rate_when_middle_gaps_differ_then_uses_a_real_gap(times: list[float]) -> None:
+    rate = _steady_rate(times)
+    assert rate is None or not _collide(times, float(rate))
+
+
+def test_concat_when_frames_come_in_pairs_then_joins(tmp_path: Path, clips: dict) -> None:
+    pairs = tmp_path / "pairs.mp4"
+    run_ffmpeg([
+        "-f", "lavfi", "-i", "testsrc2=size=64x64:rate=60", "-vf", "select='lt(mod(n,30),2)'", "-fps_mode", "vfr",
+        "-frames:v", "25", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(pairs),
+    ])  # fmt: skip
+    steady = make_steps(tmp_path / "steady.mp4", hold=False)
+    joined = tmp_path / "joined.mp4"
+    concat(str(joined), str(pairs), str(steady))
+    assert different(joined) >= FRAMES + HELD
