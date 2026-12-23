@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `encode --compare` no longer rejects a clip that was cut, without re-encoding, inside a frame that
   stays on screen for a second or more ("holds 16.0s but declares 17.8s").
+- `images-to-video` works on Windows, where FFmpeg cannot expand `*.png` itself. It also accepts names with
+  `%d` or `*` in them, skips hidden files, and fails if an image cannot be read instead of leaving it out.
+- `encode --codec av1` uses libaom when FFmpeg has no SVT-AV1, as in some Windows builds, and says so
+  when it has neither.
 
 ## [3.0.1] - 2026-12-23
 

@@ -35,6 +35,7 @@ class Preset:
     speed: str
     candidates: tuple[int, ...]  # for the SSIM search, best quality first
     extra: tuple[str, ...] = ()
+    speed_option: str = "-preset"
 
 
 PRESETS: dict[str, Preset] = {
@@ -42,6 +43,8 @@ PRESETS: dict[str, Preset] = {
     "h264": Preset("libx264", 22, "slow", (18, 20, 23, 26)),
     "av1": Preset("libsvtav1", 30, "8", (28, 32, 36, 40)),
 }
+# Some FFmpeg builds, such as the Chocolatey one for Windows, come without SVT-AV1.
+_LIBAOM = Preset("libaom-av1", 30, "8", (28, 32, 36, 40), speed_option="-cpu-used")
 
 
 def video_bitrate(size_mb: float, duration: float, audio_kbps: float, audio_duration: float | None = None) -> int:
@@ -82,7 +85,7 @@ def video_args(preset: Preset, *, bitrate: int | None = None) -> list[str]:
         EVEN_SIZE,
         "-c:v",
         preset.library,
-        "-preset",
+        preset.speed_option,
         preset.speed,
         *quality,
         *preset.extra,
@@ -100,6 +103,25 @@ def get_preset(codec: str) -> Preset:
         msg = f"codec must be one of {', '.join(PRESETS)}, got {codec}"
         raise ValueError(msg)
     return PRESETS[codec]
+
+
+def _encoders() -> set[str]:
+    """Names of the encoders in the installed FFmpeg."""
+    lines = run_ffmpeg(["-v", "error", "-encoders"]).stdout.splitlines()
+    return {fields[1] for line in lines if len(fields := line.split()) > 1}
+
+
+def _available_av1(preset: Preset) -> Preset:
+    """`preset`, or the same settings for libaom if FFmpeg has no SVT-AV1."""
+    encoders = _encoders()
+    if preset.library in encoders:
+        return preset
+    if _LIBAOM.library not in encoders:
+        msg = f"this FFmpeg has no AV1 encoder ({preset.library} or {_LIBAOM.library}). Use h265 or another build"
+        raise RuntimeError(msg)
+    # SVT-AV1 speeds go up to 13, libaom's to 8.
+    speed = str(min(int(preset.speed), int(_LIBAOM.speed))) if preset.speed.isdigit() else preset.speed
+    return with_options(_LIBAOM, crf=preset.crf, speed=speed)
 
 
 def _audio_kbps(bitrate: str) -> float:
@@ -214,6 +236,8 @@ def encode_video(
         raise IsADirectoryError(msg)
     output = Path(output_path) if output_path else encode_target(source, codec)
     check_output(output, [source], overwrite=overwrite)
+    if codec == "av1" and (source.is_file() or not dry_run):
+        preset = _available_av1(preset)
     if codec == "h265" and source.is_file() and has_one_frame(source):
         # x265 can give a lone frame no valid time, unless B-frames are off.
         preset = with_options(preset, extra=(*preset.extra, "-bf", "0"))

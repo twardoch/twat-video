@@ -3,6 +3,7 @@
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -155,8 +156,10 @@ def test_title_when_font_is_named_then_uses_only_that(tmp_path: Path, clips: dic
 
     small = tmp_path / "small.ttf"
     small.write_bytes(ImageFont.load_default(size=20).font_bytes)
-    source = Path(shutil.copy(clips["silent"], tmp_path / "two\nlines.mp4"))
-    assert clean_title(source.stem) == "two lines" and clean_title("o\u0301") == "\u00f3"
+    # Windows does not allow a line break in a filename.
+    name = "two lines.mp4" if sys.platform == "win32" else "two\nlines.mp4"
+    source = Path(shutil.copy(clips["silent"], tmp_path / name))
+    assert clean_title("two\nlines") == "two lines" and clean_title("o\u0301") == "\u00f3"
     target = tmp_path / "m.mp4"
     merge_by_gap(target, source, title=0.2, hold=0, gap=0, font=str(small))
     assert target.exists()

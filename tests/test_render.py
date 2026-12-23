@@ -2,13 +2,14 @@
 # this_file: tests/test_render.py
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from conftest import gray_values, make_ramp
 
 import twat_video as video
-from twat_video.ffmpeg import media_info
+from twat_video.ffmpeg import media_info, run_ffmpeg
 
 
 @pytest.fixture(scope="module")
@@ -87,6 +88,51 @@ def test_images_to_video_when_folder_has_special_chars_then_literal(
     monkeypatch.chdir(folder)
     video.images_to_video("." if name == "current" else folder)
     assert media_info(tmp_path / f"{name}.mp4").frames == 2
+
+
+def _write_grays(folder: Path, grays: dict[str, int], sizes: tuple[str, ...] = ("64x48",)) -> None:
+    """One flat picture per name. FFmpeg would expand `%d` in an output name, so rename afterwards."""
+    folder.mkdir()
+    for i, (name, gray) in enumerate(grays.items()):
+        plain = folder.parent / f"plain{Path(name).suffix}"
+        color = f"color=0x{gray:02x}{gray:02x}{gray:02x}:s={sizes[i % len(sizes)]}"
+        run_ffmpeg(["-f", "lavfi", "-i", color, "-frames:v", "1", str(plain)])
+        plain.rename(folder / name)
+
+
+@pytest.mark.usefixtures("clips")
+def test_images_to_video_when_names_are_special_then_all_in_name_order(tmp_path: Path) -> None:
+    names = ["#c.png", "-i.png", "a%d.png", "b {x} [1].png", "it's.png", "\u4e2d.png"]
+    if sys.platform != "win32":  # Windows does not allow these
+        names += ["*.png", "g\\n.png", "h:h.png", "line\nbreak.png", "what?.png"]
+    names.sort()
+    grays = {name: 30 + 20 * i for i, name in enumerate(names)}
+    folder = tmp_path / "it's 100%d"
+    _write_grays(folder, dict(reversed(grays.items())))
+    (folder / ".hidden.png").write_bytes(b"not a picture")  # such as the ._ files of macOS
+    result = video.images_to_video(folder, tmp_path / "out.mp4")
+    assert gray_values(tmp_path / "out.mp4") == pytest.approx(list(grays.values()), abs=8)
+    assert "glob" not in result.command  # FFmpeg for Windows is built without it
+
+
+@pytest.mark.usefixtures("clips")
+@pytest.mark.parametrize("fps", [0.5, 24, 29.97, 60])
+def test_images_to_video_when_rate_and_sizes_vary_then_one_frame_each(tmp_path: Path, fps: float) -> None:
+    grays = {f"{i:02}.png": 30 + 20 * i for i in range(8)}
+    _write_grays(tmp_path / "in", grays, ("64x48", "33x21"))
+    video.images_to_video(tmp_path / "in", fps=fps)
+    info = media_info(tmp_path / "in.mp4")
+    assert gray_values(tmp_path / "in.mp4") == pytest.approx(list(grays.values()), abs=8)
+    assert info.fps == pytest.approx(fps, rel=0.001) and info.duration == pytest.approx(8 / fps, rel=0.01)
+
+
+@pytest.mark.usefixtures("clips")
+def test_images_to_video_when_one_image_is_broken_then_no_output(tmp_path: Path) -> None:
+    _write_grays(tmp_path / "in", {"a.png": 40, "b.png": 80, "c.png": 120})
+    (tmp_path / "in" / "b.png").write_bytes(b"not a picture")
+    with pytest.raises(RuntimeError, match="expected 3"):
+        video.images_to_video(tmp_path / "in")
+    assert not (tmp_path / "in.mp4").exists()
 
 
 def test_images_to_video_when_folder_is_symlink_then_output_beside_link(

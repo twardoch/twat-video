@@ -133,7 +133,10 @@ def test_predub_when_parent_missing_then_created_only_on_render(tmp_path: Path, 
     assert target.stat().st_size
 
 
-@pytest.mark.parametrize("name", ["12:30.mp4", "-dash.mp4", "odd ' [%d].mp4"])
+NO_COLON = pytest.mark.skipif(sys.platform == "win32", reason="Windows does not allow a colon in a filename")
+
+
+@pytest.mark.parametrize("name", [pytest.param("12:30.mp4", marks=NO_COLON), "-dash.mp4", "odd ' [%d].mp4"])
 def test_render_when_special_name_then_probes_and_writes(
     tmp_path: Path, clips: dict, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:

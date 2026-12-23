@@ -64,7 +64,7 @@ Input aliases are rejected even with `--overwrite`. To repair subtitles in place
 | `first-last` | Save the first and last frames |
 | `sample-frames` | Save N evenly spaced frames |
 | `apng` | Looping 1, 2 or 4-bit APNG |
-| `encode` | h265, h264 or av1 by CRF or target size (MiB). Target size reserves 2% for the container and budgets for the full audio track. It excludes `--audio copy`. See [Shrink videos](#shrink-videos) |
+| `encode` | h265, h264 or av1 by CRF or target size (MiB). Target size reserves 2% for the container and budgets for the full audio track. It excludes `--audio copy`. av1 needs SVT-AV1 or libaom in FFmpeg. See [Shrink videos](#shrink-videos) |
 | `extract-subtitles` | Text subtitle tracks of files and folders to SRT, e.g. `--lang en,fr` or `--lang english`. `--list-tracks` lists every track |
 | `fix-srt` | Repair overlapping or too-short cues in a file or folder |
 | `match` | Rename videos after their visually closest reference |

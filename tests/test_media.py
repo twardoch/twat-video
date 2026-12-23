@@ -111,7 +111,38 @@ def test_apng_when_rendered_then_one_bit(tmp_path: Path, clips: dict) -> None:
         apng(clips["sound"], bits=3)
 
 
-@pytest.mark.parametrize("codec", ["h264", "h265", "av1"])
+def _has_encoder(name: str) -> bool:
+    if not shutil.which("ffmpeg"):
+        return False
+    return f" {name} " in subprocess.check_output(["ffmpeg", "-v", "error", "-encoders"], text=True)
+
+
+NO_AV1 = pytest.mark.skipif(
+    not (_has_encoder("libsvtav1") or _has_encoder("libaom-av1")), reason="this FFmpeg build cannot encode AV1"
+)
+
+
+@pytest.mark.skipif(not _has_encoder("libaom-av1"), reason="this FFmpeg build has no libaom-av1")
+@pytest.mark.parametrize("options", [{"speed": 12}, {"auto_crf": True, "compare": True}, {"target_size": 0.05}])
+def test_encode_video_when_svt_av1_is_missing_then_libaom_encodes(tmp_path: Path, clips: dict, options: dict) -> None:
+    with patch("twat_video.encode._encoders", return_value={"libaom-av1"}):
+        result = encode_video(clips["sound"], tmp_path / "e.mp4", codec="av1", **options)
+    assert "libaom-av1" in result.command and media_info(tmp_path / "e.mp4").video_codec == "av1"
+
+
+def test_encode_video_when_av1_encoder_differs_then_command_or_error_fits(tmp_path: Path, clips: dict) -> None:
+    def command(*encoders: str) -> list[str]:
+        with patch("twat_video.encode._encoders", return_value=set(encoders)):
+            return encode_video(clips["sound"], tmp_path / "e.mp4", codec="av1", speed=12, dry_run=True).command
+
+    assert "-cpu-used 8 -crf 30" in " ".join(command("libaom-av1"))
+    both = " ".join(command("libaom-av1", "libsvtav1"))
+    assert "-c:v libsvtav1 -preset 12 -crf 30" in both and "cpu-used" not in both
+    with pytest.raises(RuntimeError, match="no AV1 encoder"):
+        command("libx264")
+
+
+@pytest.mark.parametrize("codec", ["h264", "h265", pytest.param("av1", marks=NO_AV1)])
 def test_encode_video_when_codec_then_stream_matches(tmp_path: Path, clips: dict, codec: str) -> None:
     encode_video(clips["sound"], tmp_path / "e.mp4", codec=codec, speed=12 if codec == "av1" else "ultrafast")
     info = media_info(tmp_path / "e.mp4")

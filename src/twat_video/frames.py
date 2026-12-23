@@ -1,7 +1,8 @@
 """Video to stills and stills to video."""
 # this_file: src/twat_video/frames.py
 
-import glob
+import shutil
+import tempfile
 from pathlib import Path
 
 from twat.common.files import check_output
@@ -10,6 +11,19 @@ from twat_video.ffmpeg import EVEN_SIZE, CommandResult, count_frames, media_info
 
 _STILL = ["-fps_mode", "passthrough", "-frames:v", "1", "-update", "1", "-q:v", "2"]
 DURATION_SLACK = 0.5  # seconds
+
+
+def _image_list(images: list[Path], work: Path) -> str:
+    """A concat list, which works in FFmpeg for Windows too, unlike `-pattern_type glob`."""
+    lines = []
+    for i, image in enumerate(images):
+        path = image.absolute()
+        if {"\n", "\r"} & set(str(path)):  # the list has one path per line
+            path = Path(shutil.copy(path, work / f"{i}{image.suffix}"))
+        quoted = str(path).replace("'", r"'\''")
+        # Without this option, FFmpeg expands %d and * in the name.
+        lines.append(f"file '{quoted}'\noption pattern_type none\n")
+    return "".join(lines)
 
 
 def images_to_video(
@@ -24,19 +38,26 @@ def images_to_video(
 ) -> CommandResult:
     """Turn the images of a folder, in name order, into an H.264 video."""
     folder = Path(input_dir)
-    images = list(folder.glob(pattern))
+    images = sorted(
+        (path for path in folder.glob(pattern) if pattern.startswith(".") or not path.name.startswith(".")),
+        key=lambda path: path.as_posix(),
+    )
     if not images and not dry_run:
         msg = f"no {pattern} images in {folder}"
         raise FileNotFoundError(msg)
     base = folder.resolve() if folder.name == ".." else folder.absolute()
     output = output_path or Path(f"{base}.mp4")
-    image_glob = Path(glob.escape(str(base))) / pattern
-    args = [
-        "-framerate", f"{fps:g}", "-pattern_type", "glob", "-i", str(image_glob),
-        "-vf", EVEN_SIZE, "-c:v", "libx264", "-crf", str(crf),
-        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-    ]  # fmt: skip
-    return render(args, output, inputs=images, overwrite=overwrite, dry_run=dry_run)
+    with tempfile.TemporaryDirectory() as tmp:
+        listing = Path(tmp) / "list.txt"
+        if not dry_run:
+            listing.write_text(_image_list(images, Path(tmp)), encoding="utf-8", newline="\n")
+        # The input rate replaces the times of the list, so each image lasts exactly one frame.
+        args = [
+            "-r", f"{fps:g}", "-f", "concat", "-safe", "0", "-i", str(listing),
+            "-vf", EVEN_SIZE, "-c:v", "libx264", "-crf", str(crf),
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        ]  # fmt: skip
+        return render(args, output, inputs=images, expected_frames=len(images), overwrite=overwrite, dry_run=dry_run)
 
 
 def _still(source: Path, output: Path, frame: int | str, *, overwrite: bool, dry_run: bool) -> CommandResult:

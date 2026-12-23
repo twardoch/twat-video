@@ -140,8 +140,9 @@ def test_batch_verb_when_outputs_exist_then_reports_every_failure(tmp_path: Path
     result = _run("half", str(tmp_path), "--sharpen")
 
     assert result.returncode == 1
-    assert str(tmp_path / "a-50.mp4") in result.stderr
-    assert str(tmp_path / "b-50.mp4") in result.stderr
+    # Python doubles the backslashes of a Windows path in an OSError, so look for the names.
+    assert "a-50.mp4" in result.stderr
+    assert "b-50.mp4" in result.stderr
     assert "2 inputs failed" in result.stderr
 
 
