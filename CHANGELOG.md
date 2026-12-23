@@ -40,7 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Python 3.12 or later. The only core dependency is `fire`.
+- Python 3.12 or later. All entry points use the shared launcher from `twat>=3.0.0`.
+  Use full options except `-h`. Unknown or repeated options fail before dispatch.
+  Help never runs the command. Paths stay literal and booleans accept only true or false (any case).
 - No verb replaces an existing file without `--overwrite`.
 - `crop-scale` takes geometry specs (pixels, %, ratios, side paddings), not raw FFmpeg filters.
 - `concat` scales to the first clip, accepts silent clips and can match frames with `--window`.
@@ -52,7 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `split-parts` deliberately re-encodes even three-way splits for frame-exact cuts.
   By default it writes `<stem>_01.ext`, `<stem>_02.ext`, etc. beside the source.
 - `shorten` re-encodes the first N displayed frames and verifies the decoded count.
-- `reverse` defaults to 10-second chunks and CRF 8, with reversed sound unless muted.
+- `reverse` cuts by frame number in 10-second chunks at CRF 8 and checks the final frame count.
+  Audio reverses independently at full length. GIF, variable rates and broken timestamps use one pass with a memory warning.
   `split-parts` and `predub` use CRF 18. `grain` restores film tuning and x264 settings.
 - `in-out` uses 30-frame ramps, accepts # colours and defaults the fade-out colour to
   the fade-in colour. The first audio track plays at its original speed and length
@@ -65,8 +68,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Protect input aliases, including hard links and case variants. Render to a temporary
   sibling so a failed overwrite preserves the previous file. Create missing output folders.
-- Count video frames when metadata is missing. Longer audio no longer distorts MKV
-  splits, sampling, fades or last-frame extraction. Pad odd dimensions for encoding.
+- Use displayed frames for splits, sampling, fades and last-frame extraction. `probe` prints valid JSON without counting frames.
+  Pad odd dimensions for encoding. Name the default video from `images-to-video .` after the current folder.
+- Preserve modes on replacement, including in-place SRT repairs, and support filesystems without hard links.
+- Show the final path in render results. Preview `first-last` without a file and mark the unknown last frame.
 - Handle relative paths with colons or leading dashes, and literal image folder names
   containing brackets or dots.
 - `match` warns and skips unreadable files and recognises FLV and WMV.
@@ -76,7 +81,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - `import-audio` (use `dub`), `--max-gap`, `VideoClip`, `repair_srt_text`, `twat_video.operations`.
-- The `twat` runtime dependency, developer extras, font-organizer test stubs, old scripts and agent files.
+- Developer extras, font-organizer test stubs, old scripts and agent files.
 
 ## [2.7.6] - 2026-05-01
 

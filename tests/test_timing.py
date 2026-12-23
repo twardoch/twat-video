@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import gray_values
+from conftest import gray_values, make_ramp
 
 from twat_video import change_fps, framedrop, in_out, reverse_video, shorten, split_segment
 from twat_video.ffmpeg import media_info
@@ -54,16 +54,13 @@ def test_shorten_when_too_few_frames_then_does_not_replace_output(tmp_path: Path
 
 
 @pytest.mark.parametrize("name", ["sound", "silent"])
-def test_reverse_video_when_clip_then_same_length(tmp_path: Path, clips: dict, name: str) -> None:
-    reverse_video(clips[name], tmp_path / "rev.mp4")
-    info = media_info(tmp_path / "rev.mp4")
-    assert info.duration == pytest.approx(1, abs=0.1)
+@pytest.mark.parametrize("chunk", [0.4, 10])
+def test_reverse_video_when_clip_then_same_length(tmp_path: Path, clips: dict, name: str, chunk: float) -> None:
+    target = tmp_path / "rev.mp4"
+    reverse_video(clips[name], target, chunk=chunk)
+    info = media_info(target)
+    assert count_frames(target) == 25 and info.duration == pytest.approx(1, abs=0.1)
     assert info.has_audio == (name == "sound")
-
-
-def test_reverse_video_when_chunked_then_keeps_all_frames(tmp_path: Path, clips: dict) -> None:
-    reverse_video(clips["sound"], tmp_path / "rev.mp4", chunk=0.4)
-    assert count_frames(tmp_path / "rev.mp4") == 25
 
 
 @pytest.mark.parametrize("options", [{}, {"chunk": 0.7}])
@@ -81,21 +78,40 @@ def test_reverse_video_when_short_then_uses_source_quality(clips: dict) -> None:
 
 
 @pytest.mark.usefixtures("clips")
-def test_reverse_video_when_long_then_uses_ten_second_chunks(tmp_path: Path) -> None:
-    source = tmp_path / "long.mkv"
-    subprocess.run([
-        "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-        "color=black:size=64x64:rate=5:duration=12,geq=lum='20+3*N':cb=128:cr=128",
-        "-f", "lavfi", "-i", "sine=duration=12", "-c:v", "ffv1", "-c:a", "aac", str(source),
-    ], check=True)  # fmt: skip
-    preview = reverse_video(source, dry_run=True)
-    assert isinstance(preview, list)
-    first = preview[0].command
-    assert float(first[first.index("-t") + 1]) == 10
+@pytest.mark.parametrize(("ext", "rate"), [("mkv", "5"), ("ts", "25"), ("mkv", "30000/1001"), ("flv", "25")])
+def test_reverse_video_when_long_then_uses_ten_second_chunks(tmp_path: Path, ext: str, rate: str) -> None:
+    audio = 9 if ext == "ts" else 15
+    source = make_ramp(tmp_path / f"long.{ext}", seconds=12, audio_seconds=audio, rate=rate)
     output = tmp_path / "rev.mp4"
+    preview = reverse_video(source, output, dry_run=True)
+    assert isinstance(preview, list) and preview[-1].command[-1] == str(output)
+    first = preview[0].command
+    assert int(first[first.index("-segment_frames") + 1]) == int(10 * media_info(source).fps)
     reverse_video(source, output)
     assert gray_values(output) == pytest.approx(gray_values(source)[::-1], abs=2)
-    assert media_info(output).audio_duration == pytest.approx(12, abs=0.1)
+    info = media_info(output)
+    assert info.audio_duration == pytest.approx(audio, abs=0.1)
+    assert info.duration == pytest.approx(12, abs=0.05)
+
+
+@pytest.mark.parametrize("ext", ["gif", "mp4", "h264"])
+def test_reverse_when_gif_vfr_or_missing_pts_then_warns(tmp_path: Path, clips: dict, ext: str) -> None:
+    source, target = tmp_path / f"in.{ext}", tmp_path / f"out.{ext}"
+    vfr = ["-vf", r"setpts=PTS+gte(N\,20)*0.2/TB", "-fps_mode", "vfr"]
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(clips["ramp"]), *vfr, str(source)], check=True)
+    with pytest.warns(RuntimeWarning, match="memory"):
+        reverse_video(source, target, chunk=0.4)
+    assert gray_values(target) == pytest.approx(gray_values(source)[::-1], abs=2)
+
+
+def test_reverse_when_count_mismatch_then_no_output(
+    tmp_path: Path, clips: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "out.mp4"
+    monkeypatch.setattr("twat_video.ffmpeg.count_frames", lambda _: 0)
+    with pytest.raises(RuntimeError, match="expected 25"):
+        reverse_video(clips["silent"], target)
+    assert not target.exists()
 
 
 def test_ramp_time_when_constant_speed_then_scales() -> None:
@@ -178,4 +194,4 @@ def test_timing_when_webm_then_keeps_playable_streams(tmp_path: Path, clips: dic
     else:
         in_out(clips["sound"], target, fadein=3)
     info = media_info(target)
-    assert info.has_audio and info.frames == (10 if verb == "shorten" else 25)
+    assert info.has_audio and count_frames(target) == (10 if verb == "shorten" else 25)

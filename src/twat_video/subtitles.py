@@ -7,7 +7,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from twat_video.ffmpeg import CommandResult, atomic_output, check_outputs, ffprobe_json, render
+from twat.common.files import atomic_output, check_output
+
+from twat_video.ffmpeg import CommandResult, ffprobe_json, render
 
 TEXT_CODECS = {"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}
 LANGUAGES = {
@@ -69,7 +71,7 @@ def extract_subtitles(
     assert isinstance(data, dict)  # noqa: S101
     tracks = [s for s in data.get("streams", []) if s.get("codec_type") == "subtitle"]
     wanted = None
-    if lang:  # Fire passes "en,fr" as a tuple
+    if lang:
         items = lang.split(",") if isinstance(lang, str) else lang
         wanted = {language_code(item) for item in items}
     folder = Path(output_dir) if output_dir else source.parent
@@ -82,9 +84,8 @@ def extract_subtitles(
     if not chosen:
         msg = f"no matching text subtitle track in {source} (bitmap tracks need OCR)"
         raise ValueError(msg)
-    check_outputs([target for _, target in chosen], [source], overwrite=overwrite)
-    if not dry_run:
-        folder.mkdir(parents=True, exist_ok=True)
+    for _, target in chosen:
+        check_output(target, [source], overwrite=overwrite)
     return [
         render(
             ["-i", str(source), "-map", f"0:{track['index']}", "-c:s", "srt"], target,
@@ -207,8 +208,7 @@ def fix_srt(
     text = text.replace("\n", newline)
     if dry_run:
         return text
-    if not (overwrite and output == source):
-        check_outputs([output], [source], overwrite=overwrite)
-    with atomic_output(output, overwrite=overwrite) as partial:
+    inputs = [] if overwrite and output == source else [source]
+    with atomic_output(output, inputs=inputs, overwrite=overwrite) as partial:
         partial.write_bytes(text.encode(encoding))
     return output

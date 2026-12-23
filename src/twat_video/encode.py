@@ -7,7 +7,9 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from twat_video.ffmpeg import EVEN_SIZE, CommandResult, check_outputs, file_arg, media_info, render, run_ffmpeg
+from twat.common.files import check_output
+
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, file_arg, media_info, render, run_ffmpeg
 
 AUDIO_MODES = ("auto", "copy", "aac", "none")
 
@@ -102,7 +104,7 @@ def encode_video(
     preset = replace(preset, crf=preset.crf if crf is None else crf, speed=str(speed or preset.speed))
     source = Path(input_path)
     output = Path(output_path or source.with_name(f"{source.stem}_{codec}.mp4"))
-    check_outputs([output], [source], overwrite=overwrite)
+    check_output(output, [source], overwrite=overwrite)
     probed = source.is_file()
     info = media_info(source) if probed or target_size is not None else None
     sound = audio_args(audio, info.audio_codec if info else "", audio_bitrate)

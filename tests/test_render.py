@@ -51,7 +51,7 @@ def test_reencode_when_odd_then_pads(tmp_path: Path, odd: Path, clips: dict, ver
         video.in_out(odd, target, fadein=3)
     else:
         getattr(video, verb)(odd, target)
-    info = media_info(target)
+    info = media_info(target, exact=True)
     assert (info.width, info.height) == (162, 122)
     assert info.frames > 0
 
@@ -69,8 +69,7 @@ def test_first_last_when_audio_outlasts_video_then_pixels_match(tmp_path: Path, 
 @pytest.mark.usefixtures("clips")
 def test_mkv_when_long_audio_then_uses_video_frames(tmp_path: Path) -> None:
     source = make_ramp(tmp_path / "long.mkv", seconds=1, audio_seconds=4)
-    info = media_info(source)
-    assert (info.frames, info.duration) == (25, 1)
+    assert media_info(source).frames == 0  # metadata only
     parts = video.split_parts(source, parts=2)
     assert [len(gray_values(part.outputs[0])) for part in parts] == [12, 13]
     video.in_out(source, tmp_path / "fade.mp4", fadeout=10)
@@ -79,11 +78,14 @@ def test_mkv_when_long_audio_then_uses_video_frames(tmp_path: Path) -> None:
     assert len(samples) == 4 and all(s.outputs[0].is_file() for s in samples)
 
 
-@pytest.mark.parametrize("name", ["st[1]", "v1.2"])
-def test_images_to_video_when_folder_has_special_chars_then_literal(tmp_path: Path, clips: dict, name: str) -> None:
+@pytest.mark.parametrize("name", ["st[1]", "v1.2", "current"])
+def test_images_to_video_when_folder_has_special_chars_then_literal(
+    tmp_path: Path, clips: dict, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     folder = tmp_path / name
     video.sample_frames(clips["sound"], folder, count=2, ext="png")
-    video.images_to_video(folder)
+    monkeypatch.chdir(folder)
+    video.images_to_video("." if name == "current" else folder)
     assert media_info(tmp_path / f"{name}.mp4").frames == 2
 
 
@@ -119,3 +121,13 @@ def test_encode_when_odd_yuv444_then_pads_for_yuv420(tmp_path: Path, odd: Path, 
     video.encode_video(source, target, codec=codec, speed="ultrafast")
     info = media_info(target)
     assert (info.width, info.height) == (162, 122)
+
+
+def test_displayed_frames_after_split(tmp_path: Path, clips: dict) -> None:
+    segment = tmp_path / "seg.mp4"
+    video.split_segment(clips["ramp"], segment, start=0.5, duration=0.6)
+    values = gray_values(segment)
+    video.first_last_frames(segment)
+    assert gray_values(tmp_path / "seg-n.png") == pytest.approx(values[-1:], abs=2)
+    parts = [len(gray_values(p.outputs[0])) for p in video.split_parts(segment, parts=2)]
+    assert sum(parts) == len(values) and abs(parts[0] - parts[1]) <= 1

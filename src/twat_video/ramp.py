@@ -5,7 +5,7 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
-from twat_video.ffmpeg import EVEN_SIZE, CommandResult, media_info, render
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, count_frames, media_info, render
 from twat_video.transform import color_hex, default_output
 
 
@@ -110,16 +110,15 @@ def in_out(
     so it can finish before or after a retimed video. Fade-out uses the fade-in
     colour unless specified separately.
     """
-    info = media_info(input_path)
-    rate = fps or info.fps
-    total = info.frames
     changes_speed = bool(
         mid_speed != 100  # noqa: PLR2004
         or (start_frames and start_speed != mid_speed)
         or (end_frames and end_speed != mid_speed)
     )
-    filters, frames = [], total
+    filters = []
     if changes_speed or fps is not None:
+        info = media_info(input_path, exact=True)
+        rate, total = fps or info.fps, info.frames
         # On short clips the ending transition takes precedence, as in the source.
         end_frames = min(total, end_frames) if end_speed != mid_speed else 0
         start_frames = min(total - end_frames, start_frames) if start_speed != mid_speed else 0
@@ -129,6 +128,8 @@ def in_out(
         )  # fmt: skip
         frames = round(ramp.time(total) * rate / info.fps)
         filters += [f"setpts='({ramp.expression()})/{info.fps:.8g}/TB'", f"fps={rate:.8g}"]
+    else:
+        frames = count_frames(input_path) if fadeout else 0
     in_color = color_hex(fadein_color)
     out_color = in_color if fadeout_color is None else color_hex(fadeout_color)
     filters += fade_filters(frames, fadein, fadeout, in_color, out_color)

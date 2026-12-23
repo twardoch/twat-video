@@ -3,18 +3,13 @@
 
 import subprocess
 from collections.abc import Sequence
+from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 
-from twat_video.ffmpeg import (
-    EVEN_SIZE,
-    CommandResult,
-    MediaInfo,
-    check_outputs,
-    file_arg,
-    media_info,
-    render,
-)
+from twat.common.files import check_output
+
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, MediaInfo, count_frames, file_arg, media_info, render
 from twat_video.transform import color_hex
 
 _THUMB = 64  # side of the grey thumbnails used to match frames
@@ -56,17 +51,13 @@ def split_parts(
 ) -> list[CommandResult]:
     """Cut a video into frame-exact pieces (re-encoded), named `<stem>_01.ext`."""
     source = Path(input_path)
-    info = media_info(source)
-    bounds = split_bounds(
-        info.frames, info.fps,
-        parts=parts, seconds=seconds, frames=frames,
-    )  # fmt: skip
+    info = media_info(source, exact=True)
+    bounds = split_bounds(info.frames, info.fps, parts=parts, seconds=seconds, frames=frames)
     folder = Path(output_dir) if output_dir else source.parent
     width = max(2, len(str(len(bounds))))
     targets = [folder / f"{source.stem}_{i:0{width}d}{source.suffix}" for i in range(1, len(bounds) + 1)]
-    check_outputs(targets, [source], overwrite=overwrite)
-    if not dry_run:
-        folder.mkdir(parents=True, exist_ok=True)
+    for target in targets:
+        check_output(target, [source], overwrite=overwrite)
     results = []
     for (start, end), target in zip(bounds, targets, strict=True):
         video = f"trim=start_frame={start}:end_frame={end},setpts=PTS-STARTPTS,{EVEN_SIZE}"
@@ -97,7 +88,6 @@ def concat_graph(
     chains, labels = [], ""
     for i, info in enumerate(infos):
         start, end = trims[i] if trims else (0, info.frames)
-        length = (end - start) / info.fps
         video = f"[{i}:v:0]"
         if trims:
             video += f"trim=start_frame={start}:end_frame={end},setpts=PTS-STARTPTS,"
@@ -114,7 +104,7 @@ def concat_graph(
         if not audio:
             continue
         lead = hold + gap
-        whole = length + 2 * lead
+        whole = (end - start) / info.fps + 2 * lead
         if info.has_audio:
             sound = f"[{i}:a:0]"
             if trims:
@@ -178,8 +168,10 @@ def _join(
     overwrite: bool,
     dry_run: bool,
 ) -> CommandResult:
-    check_outputs([output], inputs, overwrite=overwrite)
+    check_output(output, inputs, overwrite=overwrite)
     infos = [media_info(path) for path in inputs]
+    if not trims and any(info.has_audio for info in infos):
+        infos = [replace(info, frames=count_frames(path)) for path, info in zip(inputs, infos, strict=True)]
     graph, audio = concat_graph(infos, trims, hold=hold, gap=gap, color=color_hex(color))
     args = [part for path in inputs for part in ("-i", str(path))]
     args += ["-filter_complex", graph, "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p"]

@@ -168,7 +168,9 @@ def test_fix_srt_when_default_output_then_original_untouched(tmp_path: Path) -> 
     alias.hardlink_to(source)
     with pytest.raises(ValueError, match="also an input"):
         fix_srt(source, alias, overwrite=True)
+    source.chmod(0o640)
     fix_srt(source, source, overwrite=True)
+    assert source.stat().st_mode & 0o777 == 0o640
     assert "00:00:00,800" in source.read_text()
 
 

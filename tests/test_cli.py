@@ -1,6 +1,7 @@
-"""Fire CLI: every verb, entry points, and core-only imports."""
+"""CLI verbs, entry points and core-only imports."""
 # this_file: tests/test_cli.py
 
+import json
 import os
 import subprocess
 import sys
@@ -10,10 +11,10 @@ from pathlib import Path
 import pytest
 
 import twat_video
-from twat_video.__main__ import COMMANDS
+from twat_video import __main__ as cli
 
 _ROOT = Path(__file__).resolve().parents[1]
-_ENV = {**os.environ, "PYTHONPATH": str(_ROOT / "src"), "PAGER": "cat"}
+_ENV = {**os.environ, "PYTHONPATH": os.pathsep.join([str(_ROOT / "src"), *sys.path]), "PAGER": "cat"}
 
 
 def _run(*args: str, code: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -24,25 +25,25 @@ def _run(*args: str, code: str | None = None) -> subprocess.CompletedProcess[str
 def test_help_when_top_level_then_lists_every_verb() -> None:
     result = _run("--help")
     assert result.returncode == 0, result.stderr
-    for verb in COMMANDS:
+    for verb in cli.COMMANDS:
         assert verb in result.stdout + result.stderr, f"{verb} missing from --help"
 
 
-@pytest.mark.parametrize("verb", sorted(COMMANDS))
+@pytest.mark.parametrize("verb", sorted(cli.COMMANDS))
 def test_help_when_verb_then_exits_zero(verb: str) -> None:
     result = _run(verb, "--help")
     assert result.returncode == 0, result.stderr
 
 
-def test_scripts_when_declared_then_match_commands() -> None:
+def test_script_entry_points(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     scripts = tomllib.loads((_ROOT / "pyproject.toml").read_text())["project"]["scripts"]
-    expected = {f"twat-video-{v}": f"twat_video.__main__:cmd_{v.replace('-', '_')}" for v in COMMANDS}
+    expected = {f"twat-video-{v}": f"twat_video.__main__:cmd_{v.replace('-', '_')}" for v in cli.COMMANDS}
     expected["twat-video"] = "twat_video.__main__:main"
     assert scripts == expected
-    import twat_video.__main__ as cli
-
-    for target in expected.values():
-        assert callable(getattr(cli, target.split(":")[1]))
+    for name, target in scripts.items():
+        monkeypatch.setattr(sys, "argv", [name, "--help"])
+        getattr(cli, target.split(":")[1])()
+        assert name in capsys.readouterr().out
 
 
 def test_version_when_run_then_prints_version() -> None:
@@ -62,26 +63,41 @@ def test_version_when_run_then_prints_version() -> None:
         ("dub", "a.mp4", "b.wav", "c.mp4"),
         ("apng", "a.mp4", "b.png"),
         ("probe", "a.mp4"),
+        ("first-last", "a.mp4"),
+        ("images-to-video", "absent"),
+        ("in-out", "a.mp4", "--fadein", "3"),
     ],
 )
 def test_dry_run_when_missing_files_then_prints_command(args: tuple[str, ...]) -> None:
     result = _run(*args, "--dry-run")
     assert result.returncode == 0, result.stderr
     assert "ff" in result.stdout
+    assert "-count_frames" not in result.stdout
+    if args[0] == "first-last":
+        assert "unknown" in result.stdout.lower() and "a-n.png" in result.stdout
+
+
+@pytest.mark.parametrize(("flag", "status"), [("--oops", 2), ("-o", 2), ("--help", 0), ("--dry-run=false", 0)])
+def test_cli_validates_before_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str, status: int) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("2024_01").touch()
+    result = _run("fix-srt", "2024_01", "out.srt", flag)
+    assert result.returncode == status, result.stderr
+    assert Path("out.srt").exists() == (flag == "--dry-run=false")
 
 
 def test_error_when_output_exists_then_message_without_traceback(tmp_path: Path) -> None:
     (tmp_path / "b.mp4").write_bytes(b"x")
-    result = _run("negate", "a.mp4", str(tmp_path / "b.mp4"))
+    result = _run("negate", "a.mp4", str(tmp_path / "b.mp4"), "--overwrite=false")
     assert result.returncode != 0
-    assert "already exists" in result.stderr and "Traceback" not in result.stderr
+    assert "exists" in result.stderr and "Traceback" not in result.stderr
 
 
 def test_import_when_only_core_dependencies_then_works() -> None:
     code = (
         "import sys\n"
-        "for m in ('numpy', 'PIL', 'pedalboard', 'twat_genai', 'twat'): sys.modules[m] = None\n"
-        "from twat_video.__main__ import main\n"
+        "for m in ('numpy', 'PIL', 'pedalboard', 'twat_genai'): sys.modules[m] = None\n"
+        "from twat_video import main\n"
         "sys.argv = ['twat-video', '--help']\n"
         "main()\n"
     )
@@ -122,3 +138,4 @@ def test_negate_when_dash_filename_then_default_output(
     result = _run("negate", "./-dash.mp4")
     assert result.returncode == 0, result.stderr
     assert Path("-dash_neg.mp4").stat().st_size
+    assert json.loads(_run("probe", "./-dash_neg.mp4").stdout)["streams"][0]["codec_type"] == "video"

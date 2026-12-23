@@ -1,31 +1,35 @@
 """Output guards, probing and command running."""
 # this_file: tests/test_ffmpeg.py
 
+import errno
+import os
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
-from twat_video import crop_scale, negate
-from twat_video.ffmpeg import check_outputs, parse_media_info, run_command
+from twat_video import crop_scale, dub, negate
+from twat_video.ffmpeg import parse_media_info, run_command
 
 
-def test_check_outputs_when_exists_then_refuses_unless_overwrite(tmp_path: Path) -> None:
+def test_render_when_dry_run_then_checks_output_and_overwrite(tmp_path: Path) -> None:
     target = tmp_path / "out.mp4"
-    target.write_bytes(b"x")
-    with pytest.raises(FileExistsError):
-        check_outputs([target])
-    check_outputs([target], overwrite=True)
-
-
-def test_check_outputs_when_output_is_input_then_refuses_even_with_overwrite(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="also an input"):
-        check_outputs([tmp_path / "a.mp4"], [tmp_path / "a.mp4"], overwrite=True)
-
-
-def test_render_when_dry_run_then_never_overwrites_by_default() -> None:
-    command = negate("in.mp4", "out.mp4", dry_run=True).command
+    command = negate("a.mp4", target, dry_run=True).command
     assert "-n" in command and "-y" not in command and "-nostdin" in command
-    assert "-y" in negate("in.mp4", "out.mp4", overwrite=True, dry_run=True).command
+    target.touch()
+    with pytest.raises(FileExistsError):
+        negate("a.mp4", target, dry_run=True)
+    assert "-y" in negate("a.mp4", target, overwrite=True, dry_run=True).command
+    with pytest.raises(ValueError, match="also an input"):
+        negate(target, target, overwrite=True, dry_run=True)
+
+
+def test_render_without_hardlinks_then_publishes_final_name(tmp_path: Path, clips: dict) -> None:
+    target = tmp_path / "out.mp4"
+    with patch.object(os, "link", side_effect=OSError(errno.ENOTSUP, "no links")):
+        result = negate(clips["silent"], target)
+    assert target.stat().st_size and result.command[-1] == str(target)
+    assert target.stat().st_mode == clips["silent"].stat().st_mode
 
 
 @pytest.mark.usefixtures("clips")
@@ -75,7 +79,7 @@ def test_overwrite_when_alias_of_second_input_then_refused(tmp_path: Path) -> No
     target = tmp_path / "output.mp4"
     target.hardlink_to(audio)
     with pytest.raises(ValueError, match="also an input"):
-        check_outputs([target], ["missing.mp4", audio], overwrite=True)
+        dub("missing.mp4", audio, target, overwrite=True, dry_run=True)
 
 
 def test_overwrite_when_encoder_fails_then_old_file_survives(tmp_path: Path, clips: dict) -> None:

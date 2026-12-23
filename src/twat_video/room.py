@@ -5,8 +5,10 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from twat.common.files import check_output
+
 from twat_video.audio import mux_args
-from twat_video.ffmpeg import CommandResult, check_outputs, media_info, render
+from twat_video.ffmpeg import CommandResult, media_info, render
 from twat_video.transform import default_output
 
 # room_size, damping, wet_level, dry_level, freeze_mode
@@ -107,7 +109,7 @@ def reverb(
         wet_level=wet_level, dry_level=dry_level, delay_ms=delay_ms,
     )  # fmt: skip
     output = Path(output_path or default_output(input_path, "_reverb"))
-    check_outputs([output], [input_path], overwrite=overwrite)
+    check_output(output, [input_path], overwrite=overwrite)
     if dry_run:
         args = mux_args(input_path, "<processed.wav>", shortest=False)
         return render(args, output, overwrite=overwrite, dry_run=True)

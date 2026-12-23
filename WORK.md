@@ -23,3 +23,8 @@ slower video can continue in silence. The port keeps this timing unless muted.
 Mux failures now preserve the previous output and surface the error. WebM uses
 compatible codecs. Three-way splits intentionally re-encode and use the same
 adjacent, numbered outputs as other splits.
+
+## Task 10 re-review and shared helpers
+
+With the host checkout, `PYTHONPATH="../../../src:src" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q` passed 186 tests in 33.17 s on Python 3.14.
+Both uvx Ruff gates and mypy passed. Offline `uvx hatch test` stopped before collection because the cache only offers twat through 2.7.21. N8 remains with the host.

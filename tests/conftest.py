@@ -41,12 +41,12 @@ def clips(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     }
 
 
-def make_ramp(path: Path, *, seconds: float = 2.4, audio_seconds: float = 2.4) -> Path:
+def make_ramp(path: Path, *, seconds: float = 2.4, audio_seconds: float = 2.4, rate: str = "25") -> Path:
     """B-frames whose display order can be checked by brightness."""
     subprocess.run(
         [
             "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-            f"color=black:size=64x64:rate=25:duration={seconds},geq=lum='20+3*N':cb=128:cr=128",
+            f"color=black:size=64x64:rate={rate}:duration={seconds},geq=lum='20+3*N':cb=128:cr=128",
             "-f", "lavfi", "-i", f"sine=duration={audio_seconds}", "-c:v", "libx264",
             "-g", "20", "-bf", "3", "-pix_fmt", "yuv420p", "-c:a", "aac", str(path),
         ],

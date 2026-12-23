@@ -4,7 +4,9 @@
 from collections.abc import Sequence
 from pathlib import Path
 
-from twat_video.ffmpeg import EVEN_SIZE, CommandResult, check_outputs, media_info, render
+from twat.common.files import check_output
+
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, media_info, render
 from twat_video.transform import default_output
 
 
@@ -65,9 +67,9 @@ def dub_folder(
     if len(set(outputs)) != len(outputs):
         msg = "several sources match the same target; rename them"
         raise ValueError(msg)
-    check_outputs(outputs, [p for pair in pairs for p in pair], overwrite=overwrite)
-    if not dry_run:
-        Path(output_dir).mkdir(parents=True, exist_ok=True)
+    inputs = [p for pair in pairs for p in pair]
+    for output in outputs:
+        check_output(output, inputs, overwrite=overwrite)
     return [
         dub(target, source, output, overwrite=overwrite, dry_run=dry_run)
         for (source, target), output in zip(pairs, outputs, strict=True)

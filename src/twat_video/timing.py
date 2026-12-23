@@ -2,16 +2,14 @@
 # this_file: src/twat_video/timing.py
 
 import tempfile
+import warnings
+from itertools import pairwise
 from pathlib import Path
 
-from twat_video.ffmpeg import (
-    EVEN_SIZE,
-    CommandResult,
-    check_outputs,
-    count_frames,  # noqa: F401  # re-export for existing callers
-    media_info,
-    render,
-)
+from twat.common.files import check_output
+
+from twat_video import ffmpeg
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, count_frames, media_info, render  # noqa: F401  # re-export count_frames
 from twat_video.transform import default_output
 
 
@@ -62,18 +60,30 @@ def split_segment(
     return render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run)
 
 
-def reverse_args(input_path: str | Path, *, audio: bool, webm: bool = False) -> list[str]:
-    """Arguments that reverse one (short) clip; ffmpeg buffers all of its frames."""
-    encoder = ["-c:v", "libvpx-vp9"] if webm else [
+def _timeline(source: Path, fps: float) -> tuple[int, bool]:
+    """Count decoded pictures and allow millisecond rounding in MKV and FLV."""
+    data = ffmpeg.run_command([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "frame=pts_time:frame_side_data=", "-of", "default=nw=1:nk=1", ffmpeg.file_arg(source),
+    ])  # fmt: skip
+    pts = data.stdout.splitlines()
+    if fps <= 0 or "N/A" in pts:
+        return len(pts), False
+    tolerance = 0.001001
+    regular = all(b > a and abs(b - a - 1 / fps) <= tolerance for a, b in pairwise(map(float, pts)))
+    return len(pts), regular
+
+
+def _reverse_filter(ext: str) -> list[str]:
+    args = ["-map", "0:v:0", "-vf", f"reverse,{EVEN_SIZE}", "-fps_mode", "passthrough"]
+    if ext == ".gif":
+        return args
+    encoder = ["-c:v", "libvpx-vp9"] if ext == ".webm" else [
         "-c:v", "libx264", "-preset", "fast",
         "-tune", "film", "-x264-params", "aq-mode=3:aq-strength=0.8:deblock=-1,-1",
         "-g", "24", "-keyint_min", "12", "-bf", "3", "-b_strategy", "2", "-refs", "4",
     ]  # fmt: skip
-    args = [
-        "-i", str(input_path), "-map", "0:v:0", "-vf", f"reverse,{EVEN_SIZE}",
-        "-fps_mode", "passthrough", *encoder, "-crf", "8", "-pix_fmt", "yuv420p",
-    ]  # fmt: skip
-    return [*args, "-map", "0:a:0?", "-af", "areverse"] if audio else args
+    return [*args, *encoder, "-crf", "8", "-pix_fmt", "yuv420p"]
 
 
 def reverse_video(
@@ -85,42 +95,53 @@ def reverse_video(
     overwrite: bool = False,
     dry_run: bool = False,
 ) -> CommandResult | list[CommandResult]:
-    """Reverse video and audio in chunks of up to `chunk` seconds to limit memory."""
+    """Reverse picture in frame chunks and the complete audio track independently."""
     if chunk <= 0:
         msg = f"chunk must be positive, got {chunk}"
         raise ValueError(msg)
     output = Path(output_path or default_output(input_path, "-rev"))
-    check_outputs([output], [input_path], overwrite=overwrite)
-    info = media_info(input_path) if Path(input_path).is_file() else None
-    audio = not no_audio and (info is None or info.has_audio)
-    webm = output.suffix.lower() == ".webm"
-    args = reverse_args(input_path, audio=audio, webm=webm)
-    if info is None or info.duration <= chunk:
-        return render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run)
-    if info.fps <= 0 or info.frames <= 0:
-        msg = f"cannot determine frame rate or count for {input_path}"
-        raise ValueError(msg)
-    # Fractional-frame seeks can decode the boundary frame twice.
-    step = max(1, int(chunk * info.fps))
+    check_output(output, [input_path], overwrite=overwrite)
+    source, ext = Path(input_path), output.suffix.lower()
+    info = None if dry_run and not source.is_file() else media_info(source)
+    total, regular = _timeline(source, info.fps) if info else (0, True)
+    step = max(1, int(chunk * info.fps)) if info else 1
+    video = _reverse_filter(ext)
+    audio = not no_audio and ext != ".gif" and (info is None or info.has_audio)
+    if not regular or ".gif" in {source.suffix.lower(), ext}:
+        warnings.warn("Reversing in one pass, the entire video must fit in memory", RuntimeWarning, stacklevel=2)
+        step = total
+    if total <= step:
+        args = ["-i", str(source), *video]
+        if audio:
+            args += ["-map", "0:a:0?", "-af", "areverse"]
+        return render(args, output, inputs=[source], expected_frames=total, overwrite=overwrite, dry_run=dry_run)
+
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        parts = []
-        # PCM avoids introducing AAC encoder delay at each join.
-        if audio:
-            args += ["-c:a", "pcm_s16le"]
-        for index in reversed(range(0, info.frames, step)):
-            target = work / f"rev_{index:05d}.mkv"
-            cut = ["-ss", f"{index / info.fps:.9f}", "-t", f"{step / info.fps:.9f}", *args]
-            result = render(cut, target, dry_run=dry_run)
-            if dry_run:
-                return [result]
-            parts.append(target)
+        # One decode, with a lossless keyframe at every possible segment boundary.
+        cuts = range(step, total, step)
+        split = ffmpeg.run_ffmpeg([
+            "-i", ffmpeg.file_arg(source), "-map", "0:v:0", "-fps_mode", "passthrough",
+            "-c:v", "ffv1", "-g", "1", "-f", "segment", "-segment_frames", ",".join(map(str, cuts)),
+            "-reset_timestamps", "1", str(work / "%d.nut"),
+        ], dry_run=dry_run)  # fmt: skip
         listing = work / "list.txt"
-        listing.write_text("".join(f"file '{p.name}'\n" for p in parts))
-        return render(
-            ["-f", "concat", "-safe", "0", "-i", str(listing), "-c:v", "copy", "-c:a", "libopus" if webm else "aac"],
-            output, inputs=[input_path], overwrite=overwrite,
-        )  # fmt: skip
+        suffix = ".webm" if ext == ".webm" else ".mp4"
+        parts = [work / f"{i}{suffix}" for i in range(len(cuts), -1, -1)]
+        preview = [split]
+        for part in parts:
+            result = render(["-i", str(part.with_suffix(".nut")), *video], part, dry_run=dry_run)
+            if dry_run:
+                preview.append(result)
+        if not dry_run:
+            listing.write_text("".join(f"file '{part.name}'\n" for part in parts))
+        args = ["-f", "concat", "-i", str(listing)]
+        if audio:
+            args += ["-i", str(source), "-map", "0:v:0", "-map", "1:a:0", "-af", "areverse"]
+            args += ["-c:a", "libopus" if ext == ".webm" else "aac"]
+        args += ["-c:v", "copy"]
+        final = render(args, output, inputs=[source], overwrite=overwrite, expected_frames=total, dry_run=dry_run)
+        return [*preview, final] if dry_run else final
 
 
 def shorten(

@@ -4,7 +4,11 @@
 import glob
 from pathlib import Path
 
-from twat_video.ffmpeg import EVEN_SIZE, CommandResult, check_outputs, media_info, render
+from twat.common.files import check_output
+
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, count_frames, media_info, render
+
+_STILL = ["-fps_mode", "passthrough", "-frames:v", "1", "-update", "1", "-q:v", "2"]
 
 
 def images_to_video(
@@ -20,10 +24,10 @@ def images_to_video(
     """Turn the images of a folder, in name order, into an H.264 video."""
     folder = Path(input_dir)
     images = list(folder.glob(pattern))
-    if not images:
+    if not images and not dry_run:
         msg = f"no {pattern} images in {folder}"
         raise FileNotFoundError(msg)
-    output = output_path or Path(f"{folder}.mp4")
+    output = output_path or Path(f"{folder.resolve()}.mp4")
     image_glob = Path(glob.escape(str(folder.absolute()))) / pattern
     args = [
         "-framerate", f"{fps:g}", "-pattern_type", "glob", "-i", str(image_glob),
@@ -33,20 +37,9 @@ def images_to_video(
     return render(args, output, inputs=images, overwrite=overwrite, dry_run=dry_run)
 
 
-def _still(
-    input_path: str | Path,
-    output: Path,
-    seek: list[str],
-    select: str | None,
-    *,
-    overwrite: bool,
-    dry_run: bool,
-) -> CommandResult:
-    args = [*seek, "-i", str(input_path), "-map", "0:v:0"]
-    if select:
-        args += ["-vf", select]
-    args += ["-fps_mode", "passthrough", "-frames:v", "1", "-update", "1", "-q:v", "2"]
-    return render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run)
+def _still(source: Path, output: Path, frame: int | str, *, overwrite: bool, dry_run: bool) -> CommandResult:
+    args = ["-i", str(source), "-map", "0:v:0", "-vf", f"select=eq(n\\,{frame})", *_STILL]
+    return render(args, output, inputs=[source], overwrite=overwrite, dry_run=dry_run)
 
 
 def extract_frame(
@@ -63,10 +56,7 @@ def extract_frame(
         raise ValueError(msg)
     source = Path(input_path)
     output = Path(output_path or source.with_name(f"{source.stem}-{frame}.jpg"))
-    return _still(
-        source, output, [], f"select=eq(n\\,{frame})",
-        overwrite=overwrite, dry_run=dry_run,
-    )  # fmt: skip
+    return _still(source, output, frame, overwrite=overwrite, dry_run=dry_run)
 
 
 def first_last_frames(
@@ -81,11 +71,12 @@ def first_last_frames(
     source = Path(input_path)
     folder = Path(output_dir) if output_dir else source.parent
     first, last = (folder / f"{source.stem}-{tag}.{ext}" for tag in ("0", "n"))
-    check_outputs([first, last], [source], overwrite=overwrite)
-    last_index = media_info(source).frames - 1
+    for target in (first, last):
+        check_output(target, [source], overwrite=overwrite)
+    last_index = "<unknown last frame>" if dry_run and not source.is_file() else count_frames(source) - 1
     return [
         extract_frame(source, first, overwrite=overwrite, dry_run=dry_run),
-        extract_frame(source, last, frame=last_index, overwrite=overwrite, dry_run=dry_run),
+        _still(source, last, last_index, overwrite=overwrite, dry_run=dry_run),
     ]
 
 
@@ -104,13 +95,14 @@ def sample_frames(
         raise ValueError(msg)
     source = Path(input_path)
     folder = Path(output_dir) if output_dir else source.parent
-    duration = media_info(source).duration
+    duration = media_info(source, exact=True).duration
     targets = [folder / f"{source.stem}-{i:02d}.{ext}" for i in range(1, count + 1)]
-    check_outputs(targets, [source], overwrite=overwrite)
+    for target in targets:
+        check_output(target, [source], overwrite=overwrite)
     return [
-        _still(
-            source, target, ["-ss", f"{(i + 0.5) * duration / count:.3f}"], None,
-            overwrite=overwrite, dry_run=dry_run,
+        render(
+            ["-ss", f"{(i + 0.5) * duration / count:.3f}", "-i", str(source), "-map", "0:v:0", *_STILL],
+            target, inputs=[source], overwrite=overwrite, dry_run=dry_run,
         )
         for i, target in enumerate(targets)
     ]  # fmt: skip

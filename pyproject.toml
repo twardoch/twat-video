@@ -21,7 +21,7 @@ classifiers = [
   "Topic :: Multimedia :: Video",
   "Topic :: Utilities",
 ]
-dependencies = ["fire>=0.7.0"]
+dependencies = ["twat>=3.0.0"]
 
 [[project.authors]]
 name = "Adam Twardoch"

@@ -7,7 +7,7 @@ Needs `ffmpeg` and `ffprobe` on `PATH`, and Python 3.12 or later.
 ## Install
 
 ```bash
-uv pip install twat-video            # core: only `fire`
+uv pip install twat-video            # includes twat 3
 uv pip install 'twat-video[all]'     # every extra
 ```
 
@@ -25,12 +25,14 @@ twat-video crop-scale in.mp4 out.mp4 --scale 1280x --crop 4:3
 twat-video encode in.mov --codec h265 --target-size 20
 twat-video concat all.mp4 a.mp4 b.mp4 --window 12
 twat-video dub clip.mp4 voice.wav
-twat-video-reverse clip.mp4          # every verb also has its own script
+twat-video-reverse clip.mp4 --no-audio  # every verb also has its own script
 ```
 
 Every verb accepts `--help`. FFmpeg verbs accept `--dry-run`, which prints the command instead of running it. **Existing files are never replaced** unless you pass `--overwrite`.
 
-Use `./-dash.mp4` for a filename starting with a dash so Fire treats it as a path.
+Use full option names such as `--overwrite=false`. The only shortcut is `-h` for help.
+Use `./-dash.mp4` for a filename starting with a dash. Numeric filenames stay literal.
+Some previews need metadata. If the file is missing, `twat-video first-last in.mp4 --dry-run` marks the last frame as unknown.
 Renders create missing folders and replace an existing file only after the new file succeeds.
 Input aliases are rejected even with `--overwrite`. To repair subtitles in place, use
 `twat-video fix-srt film.srt film.srt --overwrite`.
@@ -45,7 +47,7 @@ Input aliases are rejected even with `--overwrite`. To repair subtitles in place
 | `split` | Extract one segment (`--start`, `--duration`) without re-encoding |
 | `split-parts` | Re-encode frame-exact pieces by `--parts`, `--seconds` or `--frames` beside the source as `<stem>_01.ext`, `<stem>_02.ext`, etc. |
 | `shorten` | Re-encode the first N displayed frames and verify their count |
-| `reverse` | Play backwards in 10-second chunks by default, including audio unless `--no-audio` |
+| `reverse` | Reverse the picture in 10-second chunks by default. Reverse the full audio separately unless `--no-audio`. Both tracks keep their own length, so either can end first |
 | `in-out` | Fades and 30-frame speed ramps. Audio keeps its original timing and can drift. Use `--mute` to omit it |
 | `framedrop` | Keep the sharpest three frames of every six by default |
 | `concat` | Glue clips; `--window` finds the smoothest joint |
@@ -68,6 +70,9 @@ Input aliases are rejected even with `--overwrite`. To repair subtitles in place
 | `probe` | ffprobe metadata as JSON |
 | `genai` | Generate a video through `twat_genai` |
 | `version` | Print the version |
+
+`reverse` uses temporary disk space for lossless chunks and checks the decoded frame count before publishing.
+GIFs, variable frame rates and unreliable timestamps trigger a warning because the whole video must fit in memory.
 
 ## From Python
 

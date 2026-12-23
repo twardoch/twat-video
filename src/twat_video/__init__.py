@@ -8,12 +8,7 @@ from twat_video.editing import concat, merge_by_gap, split_parts
 from twat_video.effects import grain, ken_burns
 from twat_video.encode import encode_video
 from twat_video.ffmpeg import CommandResult, ffprobe_json, run_command, run_ffmpeg
-from twat_video.frames import (
-    extract_frame,
-    first_last_frames,
-    images_to_video,
-    sample_frames,
-)
+from twat_video.frames import extract_frame, first_last_frames, images_to_video, sample_frames
 from twat_video.genai import generate_video
 from twat_video.ramp import in_out
 from twat_video.room import reverb
@@ -45,6 +40,7 @@ __all__ = [
     "images_to_video",
     "in_out",
     "ken_burns",
+    "main",
     "mask_half",
     "match",
     "merge_by_gap",
@@ -59,3 +55,10 @@ __all__ = [
     "split_parts",
     "split_segment",
 ]
+
+
+def main() -> None:
+    """Run the plugin without preloading the Python module entry point."""
+    from twat_video.__main__ import main as dispatch  # noqa: PLC0415
+
+    dispatch()

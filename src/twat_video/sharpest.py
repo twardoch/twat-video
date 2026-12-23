@@ -6,7 +6,9 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from twat_video.ffmpeg import EVEN_SIZE, CommandResult, atomic_output, check_outputs, file_arg, media_info
+from twat.common.files import atomic_output, check_output
+
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, file_arg, media_info
 from twat_video.transform import default_output
 
 
@@ -68,7 +70,7 @@ def framedrop(
         msg = f"need 0 < keep <= window, got keep={keep} window={window}"
         raise ValueError(msg)
     output = Path(output_path or default_output(input_path, f"_window{window}_keep{keep}"))
-    check_outputs([output], [input_path], overwrite=overwrite)
+    check_output(output, [input_path], overwrite=overwrite)
     if not dry_run:
         _numpy()  # fail before the encoder creates an output file
     info = media_info(input_path)
@@ -87,11 +89,10 @@ def framedrop(
     if dry_run:
         return CommandResult(encode, 0, "", "", (output,), dry_run=True)
     shape = (info.height, info.width, 3)
-    with atomic_output(output, overwrite=overwrite) as temp:
-        encode[-1] = file_arg(temp)
+    with atomic_output(output, inputs=[input_path], overwrite=overwrite) as temp:
         with (
             subprocess.Popen(decode, stdout=subprocess.PIPE) as source,  # noqa: S603
-            subprocess.Popen(encode, stdin=subprocess.PIPE) as sink,  # noqa: S603
+            subprocess.Popen([*encode[:-1], file_arg(temp)], stdin=subprocess.PIPE) as sink,  # noqa: S603
         ):
             assert source.stdout is not None and sink.stdin is not None  # noqa: S101
             for batch in _windows(source.stdout, info.width * info.height * 3, shape, window):
