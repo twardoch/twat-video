@@ -37,6 +37,7 @@ class MediaInfo:
     has_audio: bool
     audio_codec: str = ""
     frames: int = 0
+    audio_duration: float = 0.0  # the sound's own length, for audio sources
 
 
 def run_command(command: Sequence[str], *, dry_run: bool = False) -> CommandResult:
@@ -146,6 +147,7 @@ def parse_media_info(data: dict[str, Any]) -> MediaInfo:
         frames=int((video or {}).get("nb_frames") or round(duration * rate)),
         has_video=video is not None,
         has_audio=audio is not None,
+        audio_duration=float((audio or {}).get("duration") or data.get("format", {}).get("duration") or 0),
         audio_codec=(audio or {}).get("codec_name", ""),
     )
 

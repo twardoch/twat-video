@@ -2,6 +2,7 @@
 # this_file: tests/test_audio.py
 
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -67,3 +68,14 @@ def test_reverb_when_pedalboard_present_then_keeps_length(tmp_path: Path, clips:
     assert info.has_audio and info.duration == pytest.approx(1, abs=0.15)
     with pytest.raises(ValueError, match="no audio"):
         reverb(clips["silent"], tmp_path / "s.mp4")
+
+
+def test_predub_when_audio_comes_from_longer_video_track_then_uses_audio_length(tmp_path: Path, clips: dict) -> None:
+    reference = tmp_path / "ref.mp4"  # 1 s of picture, 2 s of sound
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(clips["silent"]), "-i", str(clips["tone"]),
+         "-c:v", "copy", "-c:a", "aac", str(reference)],
+        check=True,
+    )  # fmt: skip
+    predub(clips["silent"], reference, tmp_path / "p.mp4")
+    assert media_info(tmp_path / "p.mp4").duration == pytest.approx(2, abs=0.15)

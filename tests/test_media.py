@@ -81,8 +81,9 @@ def test_encode_video_when_codec_then_stream_matches(tmp_path: Path, clips: dict
     assert info.audio_codec == "aac" and info.duration == pytest.approx(1, abs=0.15)
 
 
-def test_encode_video_when_target_size_then_fits(tmp_path: Path, clips: dict) -> None:
-    encode_video(clips["sound"], tmp_path / "t.mp4", codec="h264", target_size=0.05, audio_bitrate="32k")
+@pytest.mark.parametrize("codec", ["h264", "h265"])
+def test_encode_video_when_target_size_then_fits(tmp_path: Path, clips: dict, codec: str) -> None:
+    encode_video(clips["sound"], tmp_path / "t.mp4", codec=codec, target_size=0.05, audio_bitrate="32k")
     assert (tmp_path / "t.mp4").stat().st_size < 0.1 * 1024 * 1024
 
 

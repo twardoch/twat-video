@@ -91,3 +91,10 @@ def test_in_out_when_only_fps_given_then_keeps_audio(tmp_path: Path, clips: dict
     in_out(clips["sound"], tmp_path / "f.mp4", fps=50)
     info = media_info(tmp_path / "f.mp4")
     assert info.has_audio and info.fps == pytest.approx(50) and info.duration == pytest.approx(1, abs=0.15)
+
+
+def test_in_out_when_ramped_at_both_ends_then_duration_matches_model(tmp_path: Path, clips: dict) -> None:
+    in_out(clips["silent"], tmp_path / "r.mp4", start_speed=50, start_frames=10, end_speed=50, end_frames=10)
+    expected = Ramp(25, 0.5, 10, 1.0, 0.5, 10).time(25) / 25
+    assert expected > 1.2
+    assert media_info(tmp_path / "r.mp4").duration == pytest.approx(expected, abs=0.1)

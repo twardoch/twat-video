@@ -84,7 +84,7 @@ def predub(
 ) -> CommandResult:
     """Retime the video to the length of the new audio, then use that audio."""
     video = media_info(video_path).duration
-    audio = media_info(audio_path).duration
+    audio = media_info(audio_path).audio_duration
     if video <= 0 or audio <= 0:
         msg = "both inputs need a known duration"
         raise ValueError(msg)

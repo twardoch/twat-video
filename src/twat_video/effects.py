@@ -123,7 +123,7 @@ def ken_burns(
     source = Path(input_path)
     width, height = (int(part) for part in str(size).split("x"))
     if duration is None and audio:
-        duration = media_info(audio).duration
+        duration = media_info(audio).audio_duration
     if source.is_dir():
         images = sorted(p for p in source.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES)
         if not images or not duration:
