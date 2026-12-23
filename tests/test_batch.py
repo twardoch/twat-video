@@ -2,13 +2,16 @@
 # this_file: tests/test_batch.py
 
 import shutil
+import signal
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
-from test_cli import _run
+from test_cli import _ENV, _run
 
-from twat_video.ffmpeg import media_info
+from twat_video.ffmpeg import media_info, run_ffmpeg
 from twat_video.folders import scan_folder
 
 SRT = "1\n00:00:00,000 --> 00:00:00,100\nHi\n\n2\n00:00:02,000 --> 00:00:05,000\nThere\n"
@@ -77,7 +80,7 @@ def test_encode_when_folder_has_broken_output_then_reports_it(tmp_path: Path, cl
     _run("encode", str(clips["silent"]), str(tmp_path / "b_h265.mp4"), *FAST)
     result = _run("encode", str(tmp_path), *FAST)
     assert result.returncode == 1 and "2 inputs failed" in result.stderr
-    assert "unreadable" in result.stderr and "does not match" in result.stderr
+    assert "unreadable" in result.stderr and "different length of picture" in result.stderr
     assert (tmp_path / "a_h265.mp4").read_bytes() == b"half a file"
     result = _run("encode", str(tmp_path), "--codec", "h264", "--crf", "30", *FAST)
     assert "already h264" in result.stderr
@@ -93,26 +96,9 @@ def test_encode_when_folder_outputs_collide_then_keeps_the_first(tmp_path: Path,
     assert again.returncode == 1 and "already belongs to" in again.stderr and "already finished" in again.stderr
 
 
-def test_encode_when_replacing_folder_then_second_run_has_nothing_to_do(tmp_path: Path, clips: dict) -> None:
-    for name in ("a.mp4", "b.mov"):
-        subprocess.run(
-            ["ffmpeg", "-v", "error", "-i", str(clips["silent"]), "-qp", "0", str(tmp_path / name)], check=True
-        )
-    before = {p: p.read_bytes() for p in tmp_path.iterdir()}
-    assert _run("encode", str(tmp_path), "--replace", "--overwrite=false").returncode == 1
-    preview = _run("encode", str(tmp_path), "--replace", "--overwrite", "--dry-run", *FAST)
-    assert preview.returncode == 0, preview.stderr
-    assert {p: p.read_bytes() for p in tmp_path.iterdir()} == before
-    result = _run("encode", str(tmp_path), "--replace", "--overwrite", "--crf", "18", *FAST)
-    assert result.returncode == 0, result.stderr
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.mp4", "b.mp4"]
-    again = _run("encode", str(tmp_path), "--replace", "--overwrite", "--crf", "18", *FAST)
-    assert again.returncode == 0 and again.stdout == "" and again.stderr.count("already h265") == 2
-
-
 def test_encode_when_not_worth_keeping_then_note_not_failure(tmp_path: Path, clips: dict[str, Path]) -> None:
     shutil.copy(clips["silent"], tmp_path / "a.mp4")
-    options = ("--crf", "0", "--min-saving", "50", "--replace=false", "--recursive=false", *FAST)
+    options = ("--crf", "0", "--min-saving", "50", "--recursive=false", *FAST)
     result = _run("encode", str(tmp_path), *options)
     assert result.returncode == 0 and result.stdout == "" and "50%" in result.stderr
     assert [p.name for p in tmp_path.iterdir()] == ["a.mp4"]
@@ -224,3 +210,94 @@ def test_encode_when_neighbour_is_done_then_name_stays_free(tmp_path: Path, clip
     result = _run("encode", str(tmp_path), *FAST)
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == [str(tmp_path / "a_h265.mp4"), str(lone.with_name("talk_h264_h265.mp4"))]
+
+
+@pytest.mark.usefixtures("clips")
+@pytest.mark.parametrize("kind", ["truncated", "short sound", "no sound", "damaged end"])
+def test_encode_when_resuming_over_bad_output_then_reports_it(tmp_path: Path, kind: str) -> None:
+    from conftest import make_clip
+
+    folder = tmp_path / "in"
+    folder.mkdir()
+    whole = make_clip(tmp_path / "whole.mp4", seconds=6)
+    # Matroska does not say how long each track is.
+    run_ffmpeg(["-i", str(whole), "-c", "copy", str(folder / "a.mkv")])
+    changes = {"short sound": ["-af", "atrim=0:4"], "no sound": ["-an"]}
+    options = ["-c:v", "libx265", "-preset", "ultrafast", "-tag:v", "hvc1", "-movflags", "+faststart"]
+    run_ffmpeg(["-i", str(whole), *options, *changes.get(kind, []), str(folder / "a_h265.mp4")])
+    done = folder / "a_h265.mp4"
+    good = _run("encode", str(folder), *FAST)
+    if kind in ("truncated", "damaged end"):
+        assert good.returncode == 0 and "already finished" in good.stderr
+        data = bytearray(done.read_bytes())
+        if kind == "truncated":
+            del data[len(data) * 2 // 3 :]
+        else:
+            data[-6000:-1000] = b"\x55" * 5000
+        done.write_bytes(data)
+    before = done.read_bytes()
+    result = _run("encode", str(folder), *FAST)
+    assert result.returncode == 1 and "use --overwrite" in result.stderr and "finished" not in result.stderr
+    assert done.read_bytes() == before
+    if kind in ("short sound", "no sound"):
+        assert "length of sound" in result.stderr
+
+
+def test_encode_when_second_argument_is_a_video_then_refuses(tmp_path: Path, clips: dict[str, Path]) -> None:
+    first, second = (Path(shutil.copy(clips["silent"], tmp_path / name)) for name in ("a.mp4", "b.mp4"))
+    before = second.read_bytes()
+    result = _run("encode", str(first), str(second), "--overwrite", *FAST)
+    assert result.returncode == 1 and "--output" in result.stderr and second.read_bytes() == before
+    assert _run("encode", str(first), str(tmp_path / "new.mp4"), *FAST).returncode == 0
+    assert _run("encode", str(first), "--output", str(second), *FAST).returncode == 1
+    assert second.read_bytes() == before
+    result = _run("encode", str(first), "--output", str(second), "--overwrite", *FAST)
+    assert result.returncode == 0 and second.read_bytes() != before, result.stderr
+    assert _run("encode", str(tmp_path), "--output", str(second), "--overwrite").returncode == 1
+
+
+def test_encode_when_name_looks_like_an_output_then_says_it_is_skipped(tmp_path: Path, clips: dict) -> None:
+    for name in ("trip.mov", "trip_h264.mp4"):
+        shutil.copy(clips["silent"], tmp_path / name)
+    result = _run("encode", str(tmp_path), *FAST)
+    assert result.returncode == 0 and "trip_h264.mp4: it looks like" in result.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no folder permission bits")
+@pytest.mark.parametrize("mode", [0o000, 0o600])
+def test_batch_when_subfolder_unreadable_then_continues_and_fails(tmp_path: Path, mode: int) -> None:
+    for name in ("a", "locked", "z"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "x.srt").write_text(SRT)
+    locked = tmp_path / "locked"
+    locked.chmod(mode)
+    try:
+        result = _run("fix-srt", str(tmp_path))
+    finally:
+        locked.chmod(0o700)
+    assert result.returncode == 1 and "locked" in result.stderr and "1 inputs failed" in result.stderr
+    assert (tmp_path / "a" / "x.fixed.srt").exists() and (tmp_path / "z" / "x.fixed.srt").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends the process without a signal")
+@pytest.mark.usefixtures("clips")
+def test_encode_when_terminated_then_stops_ffmpeg_and_cleans_up(tmp_path: Path) -> None:
+    from conftest import make_clip
+
+    source = make_clip(tmp_path / "a.mp4", seconds=20, size="1280x720")
+    command = [sys.executable, "-m", "twat_video", "encode", str(source), "--speed", "placebo"]
+    process = subprocess.Popen(command, env=_ENV, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        deadline = time.monotonic() + 20
+        while not list(tmp_path.glob(".twat-*")) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.5)
+        assert process.poll() is None and list(tmp_path.glob(".twat-*"))
+        process.send_signal(signal.SIGTERM)
+        assert process.wait(10) == 128 + signal.SIGTERM
+    finally:
+        process.kill()
+        process.communicate()
+    assert list(tmp_path.iterdir()) == [source]
+    listing = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True, check=True).stdout
+    assert str(tmp_path) not in listing

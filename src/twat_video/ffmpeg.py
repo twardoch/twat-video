@@ -164,7 +164,9 @@ def stream_duration(stream: dict[str, Any] | None, data: dict[str, Any]) -> floa
 def parse_media_info(data: dict[str, Any]) -> MediaInfo:
     """Turn `ffprobe -show_format -show_streams` JSON into a MediaInfo."""
     streams = data.get("streams", [])
-    video = next((s for s in streams if s.get("codec_type") == "video"), None)
+    pictures = [s for s in streams if s.get("codec_type") == "video"]
+    # Cover art is a video stream too. FFmpeg calls the others `V`.
+    video = next((s for s in pictures if not s.get("disposition", {}).get("attached_pic")), next(iter(pictures), None))
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     rate = _rate(video.get("avg_frame_rate", "0/1")) if video else 0.0
     declared = (video or {}).get("nb_frames")
@@ -188,7 +190,7 @@ def parse_media_info(data: dict[str, Any]) -> MediaInfo:
     )
 
 
-def _display_span(path: str | Path, fps: float, stream: str = "v:0") -> tuple[int, float | None]:
+def _display_span(path: str | Path, fps: float, stream: str = "V:0") -> tuple[int, float | None]:
     """Count displayed frames and time their span, including variable-rate gaps."""
     result = run_command([
         "ffprobe", "-v", "error", "-select_streams", stream, "-show_entries",

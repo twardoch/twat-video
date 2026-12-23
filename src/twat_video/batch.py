@@ -9,7 +9,7 @@ from typing import Any
 from twat_video.encode import PRESETS, encode_target, encode_video, get_preset
 from twat_video.ffmpeg import CommandResult, media_info, skipped
 from twat_video.folders import run_batch, scan_folder
-from twat_video.quality import same_length
+from twat_video.integrity import unfinished_reason
 from twat_video.subtitles import SUBTITLE_SOURCES, NoSubtitlesError, fix_srt, list_subtitles
 from twat_video.subtitles import extract_subtitles as extract_from
 
@@ -31,11 +31,9 @@ def _require(files: list[Path], kind: str, folder: object) -> list[Path]:
 def encode_folder(folder: Path, show: Show, *, recursive: bool = False, codec: str = "h265", **options: Any) -> None:
     """Encode each video beside itself, skipping finished outputs and videos already in `codec`."""
     get_preset(codec)
-    replacing, overwrite = options.get("replace", False), options.get("overwrite", False)
-    if replacing and not overwrite:
-        msg = "--replace needs --overwrite"
-        raise ValueError(msg)
-    found = _require(scan_folder(folder, recursive=recursive), "videos", folder)
+    overwrite = options.get("overwrite", False)
+    errors: list[str] = []
+    found = _require(scan_folder(folder, recursive=recursive, errors=errors), "videos", folder)
     originals = {(path.parent, path.stem) for path in found}
     own = {
         (parent, f"{stem}_{name}")
@@ -43,7 +41,12 @@ def encode_folder(folder: Path, show: Show, *, recursive: bool = False, codec: s
         for name in PRESETS
     }  # fmt: skip
     # clip_h265.mp4 is an output only beside clip.*. Alone, it is a video like any other.
-    sources = [path for path in found if path.suffix != ".mp4" or (path.parent, path.stem) not in own]
+    sources = []
+    for path in found:
+        if path.suffix == ".mp4" and (path.parent, path.stem) in own:
+            show(skipped(f"Skipped {path}: it looks like an encode of the video beside it"))
+        else:
+            sources.append(path)
     name = "hevc" if codec == "h265" else codec
 
     probe = functools.cache(media_info)
@@ -51,26 +54,24 @@ def encode_folder(folder: Path, show: Show, *, recursive: bool = False, codec: s
     def targets(source: Path) -> list[Path]:
         # A video that stays as it is must not claim a name that another one needs.
         done = probe(source).video_codec == name
-        return [] if done else [encode_target(source, codec, replace_source=replacing)]
+        return [] if done else [encode_target(source, codec)]
 
     def run(source: Path) -> object:
-        info = probe(source)
-        if info.video_codec == name:
+        if probe(source).video_codec == name:
             return show(skipped(f"Skipped {source}: already {codec}"))
-        target = encode_target(source, codec, replace_source=replacing)
+        target = encode_target(source, codec)
         if target.exists() and not overwrite:
             try:
-                done = media_info(target)
-            except RuntimeError as exc:
-                msg = f"{target} exists but is unreadable (use --overwrite)"
-                raise RuntimeError(msg) from exc
-            if done.video_codec != name or not same_length(info.duration, done.duration):
-                msg = f"{target} exists but does not match (use --overwrite)"
+                reason = unfinished_reason(source, target, name, audio=options.get("audio") != "none")
+            except RuntimeError:
+                reason = "is unreadable"
+            if reason:
+                msg = f"{target} exists but {reason} (use --overwrite)"
                 raise RuntimeError(msg)
             return show(skipped(f"Skipped {source}: {target} is already finished"))
         return show(encode_video(source, codec=codec, **options))
 
-    run_batch(sources, targets, run, overwrite=overwrite, in_place=replacing)
+    run_batch(sources, targets, run, overwrite=overwrite, errors=errors)
 
 
 def fix_srt_folder(
@@ -84,7 +85,8 @@ def fix_srt_folder(
     """Repair every SRT file, beside itself, in place or into the same tree under another folder."""
     output = Path(output_path) if output_path else None
     in_place = output is not None and output.is_dir() and output.samefile(folder)
-    found = scan_folder(folder, {".srt"}, recursive=recursive, exclude=None if in_place else output)
+    errors: list[str] = []
+    found = scan_folder(folder, {".srt"}, recursive=recursive, exclude=None if in_place else output, errors=errors)
     names = {(path.parent, path.stem) for path in found}
     sources = [p for p in found if not (p.stem.endswith(".fixed") and (p.parent, p.stem[:-6]) in names)]
     _require(sources, "SRT files", folder)
@@ -100,15 +102,18 @@ def fix_srt_folder(
         lambda source: fix_srt(source, target(source), overwrite=overwrite, **options),
         overwrite=overwrite,
         in_place=in_place,
+        errors=errors,
     )
 
 
-def _inputs(paths: Sequence[str], *, recursive: bool) -> Iterator[Path]:
+def _inputs(paths: Sequence[str], errors: list[str], *, recursive: bool) -> Iterator[Path]:
     """Files and the videos in folders, each real file once."""
     seen = set()
     for item in paths:
         path = Path(item)
-        for file in scan_folder(path, SUBTITLE_SOURCES, recursive=recursive) if path.is_dir() else [path]:
+        for file in (
+            scan_folder(path, SUBTITLE_SOURCES, recursive=recursive, errors=errors) if path.is_dir() else [path]
+        ):
             if (real := file.resolve()) not in seen:
                 seen.add(real)
                 yield file
@@ -129,12 +134,14 @@ def extract_subtitles(
         # `extract-subtitles film.mkv subs` predates several inputs.
         if not first.is_dir() and not second.is_file() and second.suffix.lower() not in SUBTITLE_SOURCES:
             paths, output_dir = paths[:1], paths[1]
-    sources = _require(list(_inputs(paths, recursive=recursive)), "videos", ", ".join(paths) or "the arguments")
+    errors: list[str] = []
+    sources = _require(list(_inputs(paths, errors, recursive=recursive)), "videos", ", ".join(paths) or "the arguments")
     if list_tracks:
         run_batch(
             sources,
             lambda _: [],
             lambda source: "\n  ".join([str(source), *(list_subtitles(source) or ["no subtitle tracks"])]),
+            errors=errors,
         )
         return
     if len(sources) == 1 and not Path(paths[0]).is_dir():
@@ -158,7 +165,7 @@ def extract_subtitles(
         written += 1
         return show(result)
 
-    run_batch(sources, plan, run, overwrite=options.get("overwrite", False))
+    run_batch(sources, plan, run, overwrite=options.get("overwrite", False), errors=errors)
     if not written:
         msg = "no matching text subtitle track in any input"
         raise NoSubtitlesError(msg)

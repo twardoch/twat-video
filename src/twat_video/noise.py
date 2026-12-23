@@ -35,7 +35,7 @@ def noise_level(pixels: bytes, width: int) -> float:
 def _measure(source: Path, at: float) -> tuple[float, float] | None:
     """Noise and mean saturation (0..181) of the frame at `at` seconds, or None without one."""
     crop = f"crop=min(iw\\,{_CROP[0]}):min(ih\\,{_CROP[1]}),format=gray"
-    head = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{at:.3f}", "-i", file_arg(source), "-map", "0:v:0"]
+    head = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{at:.3f}", "-i", file_arg(source), "-map", "0:V:0"]
     done = subprocess.run(  # noqa: S603
         [*head, "-frames:v", "1", "-vf", crop, "-c:v", "pgm", "-f", "image2pipe", "-"], check=False, capture_output=True
     )

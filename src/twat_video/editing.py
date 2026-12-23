@@ -14,6 +14,7 @@ from twat.common.files import check_output
 from twat_video.color import VideoColor, color_info
 from twat_video.ffmpeg import EVEN_SIZE, CommandResult, MediaInfo, count_frames, file_arg, media_info, render
 from twat_video.folders import scan_folder
+from twat_video.titles import title_card
 from twat_video.transform import color_hex
 
 _THUMB = 64  # side of the grey thumbnails used to match frames
@@ -171,24 +172,6 @@ def seamless_trims(inputs: Sequence[str | Path], window: int) -> list[tuple[int,
     return trims
 
 
-def title_card(path: Path, text: str, size: tuple[int, int], color: str) -> None:
-    """Write centred text on a transparent image, black or white to suit the background."""
-    try:
-        from PIL import Image, ImageDraw, ImageFont  # noqa: PLC0415
-    except ImportError as exc:
-        msg = "title cards need Pillow: pip install 'twat-video[image]'"
-        raise ImportError(msg) from exc
-    red, green, blue = bytes.fromhex(color)
-    fill = "black" if 0.299 * red + 0.587 * green + 0.114 * blue > 127.5 else "white"  # noqa: PLR2004
-    image = Image.new("RGBA", size)
-    draw = ImageDraw.Draw(image)
-    points = max(1, size[1] // 15)
-    width = draw.textlength(text, ImageFont.load_default(size=points))
-    points = max(1, int(points * min(1, 0.9 * size[0] / max(1, width))))
-    draw.text((size[0] / 2, size[1] / 2), text, fill, ImageFont.load_default(size=points), anchor="mm")
-    image.save(path)
-
-
 def _join(
     output: str | Path,
     inputs: Sequence[str | Path],
@@ -198,6 +181,7 @@ def _join(
     gap: float,
     color: str | int,
     title: float = 0,
+    font: str | None = None,
     overwrite: bool,
     dry_run: bool,
 ) -> CommandResult:
@@ -216,7 +200,7 @@ def _join(
         for path, name in zip(inputs, names, strict=False):
             args += ["-i", str(Path(tmp) / name)]
             if not dry_run:
-                title_card(Path(tmp) / name, Path(path).stem, size, color_hex(color))
+                title_card(Path(tmp) / name, Path(path).stem, size, color_hex(color), font)
         return _render_join(args, graph, signal, output, inputs, audio=audio, overwrite=overwrite, dry_run=dry_run)
 
 
@@ -266,6 +250,7 @@ def merge_by_gap(
     hold: float = 2.0,
     gap: float = 2.0,
     title: float = 0.0,
+    font: str | None = None,
     color: str = "000000",
     overwrite: bool = False,
     dry_run: bool = False,
@@ -275,6 +260,7 @@ def merge_by_gap(
     The result starts and ends with one gap and has two gaps between clips.
     With `title` above 0, a card with the filename shows for that many seconds after
     the first gap of each clip (needs the `image` extra).
+    `font` is a font file or the file name of an installed font.
     A single directory argument stands for its video files in name order.
     """
     if len(input_paths) == 1 and Path(input_paths[0]).is_dir():
@@ -290,6 +276,6 @@ def merge_by_gap(
         msg = "no input clips found"
         raise ValueError(msg)
     return _join(
-        output_path, input_paths, None, hold=hold, gap=gap, title=title, color=color,
+        output_path, input_paths, None, hold=hold, gap=gap, title=title, font=font, color=color,
         overwrite=overwrite, dry_run=dry_run,
     )  # fmt: skip

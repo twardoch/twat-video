@@ -51,7 +51,7 @@ Input aliases are rejected even with `--overwrite`. To repair subtitles in place
 | `in-out` | Fades and 30-frame speed ramps. Audio keeps its original timing and can drift. Use `--mute` to omit it |
 | `framedrop` | Keep the sharpest three frames of every six by default |
 | `concat` | Glue clips; `--window` finds the smoothest joint |
-| `merge-by-gap` | Add a gap at each end of every clip, giving two gaps at each join. `--title 0.5` shows a card with the filename for half a second after the first gap of each clip |
+| `merge-by-gap` | Add a gap at each end of every clip, giving two gaps at each join. `--title 0.5` shows a card with the filename for half a second after the first gap of each clip. If no installed font has the characters, choose one with `--font` |
 | `dub` | Replace the audio |
 | `dub-folder` | Dub every file named after a source file |
 | `predub` | Retime the video to the new audio, then dub |
@@ -82,7 +82,7 @@ GIFs, variable frame rates and unreliable timestamps trigger a warning because t
 
 These commands process a folder in filename order. Symbolic links are skipped. If a file fails,
 the command reports it on stderr, continues and exits with status 1. When two inputs
-would write the same file, the second is refused, even with `--overwrite`.
+would write the same file, the second is refused, even with `--overwrite`. A subfolder that cannot be read counts as a failed input.
 
 ```bash
 twat-video half clips/ --sharpen --dry-run
@@ -111,19 +111,32 @@ output folder with `--output-dir`. Videos without text tracks are noted and skip
 twat-video encode film.mov --auto-crf                 # highest CRF that keeps SSIM 0.97
 twat-video encode film.mov --min-saving 20 --compare  # keep only a faithful, 20% smaller file
 twat-video encode clips/ --recursive                  # run again to continue
-twat-video encode clips/ --replace --overwrite        # originals are gone afterwards
 ```
 
 - `--auto-crf` encodes eight seconds from the middle at several CRF values. Change the target with `--min-ssim`.
-- `--compare` rejects an output whose size, length, frame count, picture or sound differs from the original.
-  The picture may have a mean squared error of 13. Change the limit with `--max-mse`.
+- `--compare` rejects an output whose size, length, frame count or picture differs from the original,
+  or whose sound differs in start, length or level by the quarter second. Lengths may differ by half a second and
+  levels by 3 dB. The picture may have a mean squared error of 13. Change that limit with `--max-mse`.
+  A damaged or truncated original fails too.
 - `--min-saving` is a percentage. An output that saves less is discarded with a note, and the exit status stays 0.
-- `--replace` always compares and requires a 10% saving unless `--min-saving` says otherwise. An MP4 is
-  replaced atomically. `clip.mov` is removed only after `clip.mp4` is in place. Symbolic links and files
-  with extra audio, video or subtitle tracks or more than 8 bits per colour are refused.
+- To write over an existing video, use `--output old.mp4 --overwrite`. `encode a.mp4 b.mp4` is refused
+  when `b.mp4` exists.
 
-In a folder, videos already in the chosen codec and finished outputs are skipped. An existing
-output that is unreadable or has another length is an error. Discarded encodes leave no trace, so the next run tries them again.
+`encode` never changes or deletes an original. **Check the new file before you delete the old one yourself.** It holds only
+the first video track and the first audio track, with 8-bit 4:2:0 colour. It does not keep
+
+- other audio and video tracks, subtitles, attachments and cover art
+- transparency, and more than 8 bits per colour, including the depth of HDR video
+- lossless sound: `--audio auto` copies AAC and turns everything else into AAC at 128 kbit/s
+- some camera metadata, such as timecode and sensor tracks
+
+`--compare` does not notice these losses.
+
+In a folder, videos already in the chosen codec, finished outputs and files that look like
+earlier outputs (`trip_h264.mp4` beside `trip.mov`) are skipped with a note. An existing output counts
+as finished when it has the right codec, the packets of its picture and sound cover the same length
+as the original, and its last two seconds decode without errors. Damage before that is not
+checked. Anything else in the way is an error. Discarded encodes leave no trace, so the next run tries them again.
 
 ## Generate a video
 

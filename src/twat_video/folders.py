@@ -1,6 +1,7 @@
 """Find the files of a folder and process several inputs without stopping at a failure."""
 # this_file: src/twat_video/folders.py
 
+import stat
 import sys
 from collections.abc import Callable, Collection, Iterable, Sequence
 from pathlib import Path
@@ -16,23 +17,40 @@ def scan_folder(
     *,
     recursive: bool = False,
     exclude: Path | None = None,
+    errors: list[str] | None = None,
 ) -> list[Path]:
-    """Files with these suffixes in name order, without symlinks or unfinished temporary files."""
+    """Files with these suffixes in name order, without symlinks or unfinished temporary files.
+
+    Unreadable places below `folder` are reported and added to `errors`, if given.
+    """
 
     def fail(error: OSError) -> None:
-        raise error
+        if errors is None or error.filename == str(folder):
+            raise error
+        errors.append(str(error))
+        sys.stderr.write(f"Error: {error}\n")
+
+    def excluded(path: Path) -> bool:
+        try:
+            return exclude is not None and path.samefile(exclude)
+        except OSError:
+            return False
 
     found = []
     for parent, folders, names in Path(folder).walk(on_error=fail):
-        if exclude and exclude.is_dir():
-            folders[:] = [name for name in folders if not (parent / name).samefile(exclude)]
+        folders[:] = [name for name in folders if not excluded(parent / name)]
         for name in names:
             path = parent / name
             if path.suffix.lower() not in suffixes or name.startswith((".twat-", "._")):
                 continue
-            if path.is_symlink():
+            try:
+                mode = path.lstat().st_mode
+            except OSError as error:
+                fail(error)
+                continue
+            if stat.S_ISLNK(mode):
                 sys.stderr.write(f"Skipped symbolic link {path}\n")
-            elif path.is_file():
+            elif stat.S_ISREG(mode):
                 found.append(path)
         if not recursive:
             break
@@ -46,13 +64,15 @@ def run_batch(
     *,
     overwrite: bool = False,
     in_place: bool = False,
+    errors: Sequence[str] = (),
 ) -> None:
     """Run every source and print its result, then fail if any of them failed.
 
     `targets` names the outputs first: an output may alias another input or belong
     to an earlier one. With `in_place` a source may be its own output.
+    `errors` from the folder scan count as failures.
     """
-    failures = 0
+    failures = len(errors)
     claimed: dict[str, Path] = {}
     for source in sources:
         try:

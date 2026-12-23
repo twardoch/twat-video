@@ -13,6 +13,7 @@
 ::: twat_video.noise
 ::: twat_video.encode
 ::: twat_video.quality
+::: twat_video.integrity
 ::: twat_video.subtitles
 ::: twat_video.similarity
 ::: twat_video.ffmpeg

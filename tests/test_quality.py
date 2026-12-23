@@ -1,7 +1,6 @@
 """Grain analysis, automatic CRF, output comparison and replacing originals."""
 # this_file: tests/test_quality.py
 
-import shutil
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
@@ -10,7 +9,8 @@ import pytest
 
 from twat_video import analyze_grain, encode_video, grain
 from twat_video.encode import PRESETS, video_args
-from twat_video.ffmpeg import media_info, run_ffmpeg
+from twat_video.ffmpeg import ffprobe_json, media_info, parse_media_info, run_ffmpeg
+from twat_video.integrity import same_length, sound_levels
 from twat_video.quality import choose_crf, compare_videos
 
 
@@ -96,8 +96,6 @@ def test_encode_when_auto_crf_then_uses_the_choice(tmp_path: Path, clips: dict[s
         ({"auto_crf": True, "min_ssim": 97}, "between 0 and 1"),
         ({"min_saving": 100}, "min-saving"),
         ({"min_saving": -1}, "min-saving"),
-        ({"replace": True}, "--overwrite"),
-        ({"replace": True, "overwrite": True, "output_path": "b.mp4"}, "output path"),
     ],
 )
 def test_encode_when_options_conflict_then_refuses(options: dict, message: str) -> None:
@@ -138,66 +136,125 @@ def test_compare_when_picture_or_length_differs_then_raises(tmp_path: Path, clip
     compare_videos(source, tmp_path / "audio.mp4", audio=False)
 
 
-def test_encode_when_comparison_fails_then_keeps_the_original(tmp_path: Path, fat: Path) -> None:
+def test_encode_when_comparison_fails_then_nothing_is_written(tmp_path: Path, fat: Path) -> None:
     before = fat.read_bytes()
     with pytest.raises(RuntimeError, match="max-mse"):
-        encode_video(fat, codec="h264", crf=51, replace=True, overwrite=True)
+        encode_video(fat, codec="h264", crf=51, compare=True)
     assert fat.read_bytes() == before and list(tmp_path.iterdir()) == [fat]
-    assert encode_video(fat, codec="h264", crf=51, max_mse=5000, replace=True, overwrite=True).outputs == (fat,)
+    assert encode_video(fat, codec="h264", crf=51, compare=True, max_mse=5000).outputs
 
 
-def test_replace_when_mp4_then_swaps_in_place(tmp_path: Path, fat: Path) -> None:
-    size = fat.stat().st_size
-    fat.chmod(0o640)
-    mode = fat.stat().st_mode
-    result = encode_video(fat, crf=18, speed="ultrafast", replace=True, overwrite=True)
-    assert result.outputs == (fat,) and list(tmp_path.iterdir()) == [fat]
-    assert fat.stat().st_size < size and media_info(fat).video_codec == "hevc" and fat.stat().st_mode == mode
+def test_same_length_when_long_or_unknown_then_tolerance_stays_fixed() -> None:
+    assert same_length(7200, 7200.4) and not same_length(7200, 7130)
+    assert not same_length(None, 1) and not same_length(1, None) and not same_length(0, 0)
 
 
-def test_replace_when_other_container_then_original_goes_last(tmp_path: Path, fat: Path) -> None:
-    movie = fat.rename(tmp_path / "clip.mov")
-    taken = tmp_path / "clip.mp4"
-    taken.write_bytes(b"unrelated")
-    with pytest.raises(FileExistsError):
-        encode_video(movie, crf=18, speed="ultrafast", replace=True, overwrite=True)
-    assert taken.read_bytes() == b"unrelated" and movie.exists()
-    taken.unlink()
-    assert encode_video(movie, crf=18, speed="ultrafast", replace=True, overwrite=True).outputs == (taken,)
-    assert list(tmp_path.iterdir()) == [taken]
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (["-af", "volume=0:enable='between(t,2,4)'"], "audio level"),
+        (["-af", "volume=0.3"], "audio level"),
+        (["-af", "atrim=0:5"], "audio length"),
+        (["-af", "asetpts=PTS+0.4/TB"], "audio starts"),
+        (["-bsf:v", "setts=pts=2*PTS:dts=2*DTS"], "length"),
+    ],
+)
+@pytest.mark.usefixtures("clips")
+def test_compare_when_only_timing_or_sound_differs_then_raises(tmp_path: Path, change: list[str], reason: str) -> None:
+    from conftest import make_clip
+
+    source = make_clip(tmp_path / "a.mp4", seconds=6)
+    bad = tmp_path / "bad.mp4"
+    run_ffmpeg(["-i", str(source), *change, "-c:v", "libx264", "-crf", "10", str(bad)])
+    assert media_info(bad, exact=True).frames == 150  # nothing else gives the change away
+    with pytest.raises(RuntimeError, match=f"original: {reason}"):
+        compare_videos(source, bad)
 
 
-def test_replace_when_saving_small_then_default_minimum_keeps_original(tmp_path: Path, clips: dict) -> None:
-    source = Path(shutil.copy(clips["sound"], tmp_path / "a.mp4"))
-    before = source.read_bytes()
-    result = encode_video(source, codec="h264", crf=1, replace=True, overwrite=True)
-    assert result.outputs == () and "10%" in result.stderr and source.read_bytes() == before
+@pytest.mark.usefixtures("clips")
+@pytest.mark.parametrize(("ext", "flags"), [("mp4", ["-movflags", "+faststart"]), ("mkv", [])])
+def test_compare_when_original_is_truncated_then_raises(tmp_path: Path, ext: str, flags: list[str]) -> None:
+    from conftest import make_clip
+
+    whole = make_clip(tmp_path / "whole.mp4", seconds=6)
+    source = tmp_path / f"a.{ext}"
+    run_ffmpeg(["-i", str(whole), "-c", "copy", *flags, str(source)])
+    source.write_bytes(source.read_bytes()[: source.stat().st_size // 2])
+    with pytest.raises(RuntimeError, match=r"damaged|declares"):
+        encode_video(source, codec="h264", speed="ultrafast", crf=18, compare=True)
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([source.name, "whole.mp4"])
 
 
-@pytest.mark.parametrize("kind", ["audio", "depth", "symlink"])
-def test_replace_when_something_would_be_lost_then_refuses(tmp_path: Path, fat: Path, kind: str) -> None:
-    source = tmp_path / "source.mp4"
-    if kind == "symlink":
-        source.symlink_to(fat)
-    elif kind == "audio":
-        run_ffmpeg(["-i", str(fat), "-map", "0:v", "-map", "0:a", "-map", "0:a", "-c", "copy", str(source)])
-    else:
-        run_ffmpeg(["-i", str(fat), "-pix_fmt", "yuv420p10le", "-c:v", "libx264", str(source)])
-    before = source.read_bytes()
-    with pytest.raises(ValueError, match="replace"):
-        encode_video(source, replace=True, overwrite=True)
-    assert source.read_bytes() == before
+@pytest.mark.usefixtures("clips")
+def test_compare_when_original_is_damaged_inside_then_raises(tmp_path: Path) -> None:
+    from conftest import make_clip
+
+    source = make_clip(tmp_path / "a.mp4", seconds=6)
+    data = bytearray(source.read_bytes())
+    middle = len(data) // 2
+    data[middle : middle + 3000] = b"\x55" * 3000
+    source.write_bytes(data)
+    with pytest.raises(RuntimeError, match="damaged"):
+        encode_video(source, codec="h264", speed="ultrafast", crf=18, compare=True)
 
 
-def test_replace_when_original_changes_during_encode_then_keeps_it(fat: Path) -> None:
-    from twat_video import encode
+def test_sound_levels_when_silent_part_then_floor(tmp_path: Path, clips: dict[str, Path]) -> None:
+    target = tmp_path / "a.wav"
+    run_ffmpeg(["-i", str(clips["tone"]), "-af", "volume=0:enable='gte(t,1)'", str(target)])
+    levels = sound_levels(target)
+    assert len(levels) == 8 and levels[0] > -30 and levels[-1] == -50
 
-    def render(*args: object, **kwargs: object) -> object:
-        with fat.open("ab") as handle:
-            handle.write(b"edit")
-        return original(*args, **kwargs)
 
-    original = encode.render
-    with patch("twat_video.encode.render", render), pytest.raises(RuntimeError, match="changed"):
-        encode_video(fat, speed="ultrafast", replace=True, overwrite=True)
-    assert fat.read_bytes().endswith(b"edit")
+@pytest.mark.usefixtures("clips")
+def test_choose_crf_when_only_the_middle_is_hard_then_samples_it(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    source = tmp_path / "a.mp4"
+    noise = "noise=alls=60:allf=t:enable='between(t,9,15)'"
+    graph = f"color=gray:size=320x240:rate=10:duration=24,{noise}"
+    run_ffmpeg(["-f", "lavfi", "-i", graph, "-c:v", "libx264", "-crf", "5", "-pix_fmt", "yuv420p", str(source)])
+    fast = replace(PRESETS["h264"], speed="ultrafast")
+
+    def build(crf: int) -> list[str]:
+        return video_args(replace(fast, crf=crf))
+
+    with pytest.warns(RuntimeWarning, match="SSIM"):
+        assert choose_crf(source, build, (30, 45), min_ssim=0.97) == 30
+
+
+@pytest.mark.usefixtures("clips")
+@pytest.mark.parametrize("name", ["one.mp4", "one.h265"])
+def test_encode_when_one_h265_frame_then_works(tmp_path: Path, name: str) -> None:
+    source = tmp_path / name
+    picture = "testsrc=size=64x64:rate=25"
+    run_ffmpeg(["-f", "lavfi", "-i", picture, "-frames:v", "1", "-c:v", "libx265", str(source)])
+    for options in ({"auto_crf": True, "compare": True}, {"target_size": 1}):
+        target = encode_video(source, codec="h264", max_mse=100, overwrite=True, **options).outputs[0]
+        assert media_info(target, exact=True).frames == 1
+
+
+def test_encode_when_cover_art_and_extra_tracks_then_keeps_first_video_and_audio(tmp_path: Path, fat: Path) -> None:
+    cover, words, source = tmp_path / "cover.png", tmp_path / "a.srt", tmp_path / "film.mp4"
+    run_ffmpeg(["-f", "lavfi", "-i", "color=red:size=32x32", "-frames:v", "1", str(cover)])
+    words.write_text("1\n00:00:00,000 --> 00:00:01,000\nHi\n")
+    inputs = ["-i", str(cover), "-i", str(fat), "-i", str(words)]
+    maps = ["-map", "0:v", "-map", "1:v", "-map", "1:a", "-map", "1:a", "-map", "2:s"]
+    run_ffmpeg([*inputs, *maps, "-c", "copy", "-c:s", "mov_text", "-disposition:v:0", "attached_pic", str(source)])
+    info = media_info(source, exact=True)
+    assert (info.width, info.frames) == (160, 25)
+    options = {"codec": "h264", "speed": "ultrafast"}
+    for extra in ({"compare": True}, {"auto_crf": True}, {"target_size": 1}):
+        target = encode_video(source, overwrite=True, **options, **extra).outputs[0]
+        data = ffprobe_json(target)
+        assert [s["codec_type"] for s in data["streams"]] == ["video", "audio"] and data["streams"][0]["width"] == 160
+
+
+def test_encode_when_cover_art_comes_first_then_picks_the_video() -> None:
+    cover = {"codec_type": "video", "width": 32, "height": 32, "disposition": {"attached_pic": 1}}
+    film = {"codec_type": "video", "width": 160, "height": 120, "codec_name": "h264"}
+    info = parse_media_info({"streams": [cover, film]})
+    assert (info.width, info.video_codec) == (160, "h264")
+    assert parse_media_info({"streams": [cover]}).width == 32
+    # FFmpeg writes cover art last, so only the command shows that its order does not matter.
+    command = encode_video("a.mp4", dry_run=True).command
+    assert command[command.index("-map") + 1] == "0:V:0"

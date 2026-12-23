@@ -2,21 +2,18 @@
 # this_file: src/twat_video/encode.py
 
 import os
-import re
 import tempfile
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
 from dataclasses import replace as with_options
 from pathlib import Path
-from typing import Any
 
 from twat.common.files import check_output
 
 from twat_video.ffmpeg import (
     EVEN_SIZE,
     CommandResult,
-    ffprobe_json,
     file_arg,
     media_info,
     render,
@@ -26,7 +23,6 @@ from twat_video.ffmpeg import (
 from twat_video.quality import MAX_MSE, choose_crf, compare_videos
 
 AUDIO_MODES = ("auto", "copy", "aac", "none")
-_REPLACE_SAVING = 10.0  # percent an encode must save before it replaces its original
 
 
 @dataclass(frozen=True)
@@ -124,33 +120,9 @@ class NotWorthKeepingError(Exception):
     """The encode saves too little."""
 
 
-def encode_target(source: Path, codec: str, *, replace_source: bool = False) -> Path:
-    """`<stem>_<codec>.mp4`, or the name that takes the place of the original."""
-    if not replace_source:
-        return source.with_name(f"{source.stem}_{codec}.mp4")
-    target = source.with_suffix(".mp4")
-    # clip.MP4 and clip.mp4 are the same file on some disks.
-    return source if target.exists() and source.exists() and target.samefile(source) else target
-
-
-def _check_replaceable(source: Path) -> None:
-    """Refuse to replace a file whose tracks or colour depth the encode would drop."""
-    reason = ""
-    if source.is_symlink():
-        reason = "it is a symbolic link"
-    else:
-        data = ffprobe_json(source)
-        assert isinstance(data, dict)  # noqa: S101  # not a dry run
-        streams: list[dict[str, Any]] = data.get("streams", [])
-        kinds = [s.get("codec_type") for s in streams if not s.get("disposition", {}).get("attached_pic")]
-        video: dict[str, Any] = next((s for s in streams if s.get("codec_type") == "video"), {})
-        if kinds.count("video") > 1 or kinds.count("audio") > 1 or "subtitle" in kinds:
-            reason = "only the first video and audio tracks would survive"
-        elif re.search(r"(9|10|12|14|16)(le|be)$", video.get("pix_fmt", "")):
-            reason = "the output has only 8 bits per colour"
-    if reason:
-        msg = f"cannot replace {source}: {reason}"
-        raise ValueError(msg)
+def encode_target(source: Path, codec: str) -> Path:
+    """The default output, `<stem>_<codec>.mp4`."""
+    return source.with_name(f"{source.stem}_{codec}.mp4")
 
 
 def _acceptance(
@@ -159,19 +131,15 @@ def _acceptance(
     """The check that decides whether an encode may be published."""
     if (min_saving is None and not compare) or not source.is_file():
         return None
-    before = source.stat()
+    size = max(1, source.stat().st_size)
 
     def accept(encoded: Path) -> None:
-        saving = 100 * (1 - encoded.stat().st_size / max(1, before.st_size))
+        saving = 100 * (1 - encoded.stat().st_size / size)
         if min_saving is not None and saving < min_saving:
             msg = f"Kept {source}: the encode saves {saving:.1f}%, less than {min_saving:g}%"
             raise NotWorthKeepingError(msg)
         if compare:
             compare_videos(source, encoded, audio=audio, max_mse=max_mse)
-        now = source.stat()
-        if (now.st_size, now.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
-            msg = f"{source} changed during the encode"
-            raise RuntimeError(msg)
 
     return accept
 
@@ -184,9 +152,6 @@ def _check_options(
     auto_crf: bool,
     min_ssim: float,
     min_saving: float | None,
-    replace_source: bool,
-    output: object,
-    overwrite: bool,
 ) -> None:
     msg = ""
     if crf is not None and target_size is not None:
@@ -199,10 +164,6 @@ def _check_options(
         msg = f"min-ssim must be between 0 and 1, got {min_ssim}"
     elif min_saving is not None and not 0 <= min_saving < 100:  # noqa: PLR2004
         msg = f"min-saving is a percentage from 0 to below 100, got {min_saving}"
-    elif replace_source and not overwrite:
-        msg = "--replace needs --overwrite"
-    elif replace_source and output is not None:
-        msg = "an output path cannot be used with --replace"
     if msg:
         raise ValueError(msg)
 
@@ -222,7 +183,6 @@ def encode_video(
     min_saving: float | None = None,
     compare: bool = False,
     max_mse: float = MAX_MSE,
-    replace: bool = False,
     overwrite: bool = False,
     dry_run: bool = False,
 ) -> CommandResult | list[CommandResult]:
@@ -231,38 +191,31 @@ def encode_video(
     Quality comes from `crf`, or `target_size` in MiB (two passes for x264/x265).
     Target size requires a known audio budget, so it cannot use `audio=copy`.
     `auto_crf` encodes a sample and picks the highest CRF that keeps `min_ssim`.
-    `compare` checks the size, length, frames, picture and sound against the original,
-    allowing a mean squared error of `max_mse` in the picture.
+    `compare` checks the size, length, frames, picture and sound level against the
+    original, allowing a mean squared error of `max_mse` in the picture. It also
+    rejects a damaged or truncated original.
     `min_saving` discards an output that is not at least that many percent smaller.
-    `replace` with `overwrite` compares, then puts the MP4 in place of the original,
-    which must become 10% smaller unless `min_saving` says otherwise.
+    The original is never changed or deleted.
     On the command line the input can be a folder. Run it again to continue.
+    There, use `--output` with `--overwrite` to write over an existing video.
     """
     preset = get_preset(codec)
     _check_options(
         crf=crf, target_size=target_size, audio=audio, auto_crf=auto_crf, min_ssim=min_ssim, min_saving=min_saving,
-        replace_source=replace, output=output_path, overwrite=overwrite,
     )  # fmt: skip
     preset = with_options(preset, crf=preset.crf if crf is None else crf, speed=str(speed or preset.speed))
     source = Path(input_path)
     if source.is_dir():
         msg = f"encode one file at a time, got the folder {source}"
         raise IsADirectoryError(msg)
-    if replace and source.exists():
-        _check_replaceable(source)
-    output = Path(output_path) if output_path else encode_target(source, codec, replace_source=replace)
-    # Only the exact original may be overwritten. Another file in the way of a new name stays.
-    inputs = [] if replace and output == source else [source]
-    if replace:
-        overwrite = output == source
-        min_saving = _REPLACE_SAVING if min_saving is None else min_saving
-    check_output(output, inputs, overwrite=overwrite)
+    output = Path(output_path) if output_path else encode_target(source, codec)
+    check_output(output, [source], overwrite=overwrite)
     sizing = target_size is not None
     info = None
     if sizing or source.is_file():
         info = media_info(source, need_duration=sizing, need_audio_duration=sizing and audio != "none")
     sound = audio_args(audio, info.audio_codec if info else "", audio_bitrate)
-    head = ["-i", str(source), "-map", "0:v:0", "-map", "0:a:0?"]
+    head = ["-i", str(source), "-map", "0:V:0", "-map", "0:a:0?"]
     tail = [*sound, "-movflags", "+faststart"]
     bitrate = None
     if target_size is not None:
@@ -275,23 +228,18 @@ def encode_video(
         preset = _with_auto_crf(preset, source, min_ssim=min_ssim, dry_run=dry_run)
     args = [*head, *video_args(preset, bitrate=bitrate), *tail]
 
-    accept = _acceptance(
-        source, min_saving=min_saving, compare=compare or replace, audio=audio != "none", max_mse=max_mse
-    )
+    accept = _acceptance(source, min_saving=min_saving, compare=compare, audio=audio != "none", max_mse=max_mse)
 
     def publish(args: list[str]) -> CommandResult:
         try:
-            result = render(args, output, inputs=inputs, accept=accept, overwrite=overwrite, dry_run=dry_run)
+            return render(args, output, inputs=[source], accept=accept, overwrite=overwrite, dry_run=dry_run)
         except NotWorthKeepingError as exc:
             return skipped(str(exc))
-        if replace and not dry_run and output != source:
-            source.unlink()
-        return result
 
     if bitrate and codec != "av1":
         with nullcontext(".") if dry_run else tempfile.TemporaryDirectory() as tmp:
             log = str(Path(tmp) / "pass")
-            first = ["-i", file_arg(source), "-map", "0:v:0", *video_args(preset, bitrate=bitrate), "-an"]
+            first = ["-i", file_arg(source), "-map", "0:V:0", *video_args(preset, bitrate=bitrate), "-an"]
             analysis = run_ffmpeg(
                 [*first, "-pass", "1", "-passlogfile", log, "-f", "null", os.devnull], dry_run=dry_run
             )

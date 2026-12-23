@@ -5,6 +5,7 @@ import functools
 import json
 import re
 import shlex
+import signal
 import sys
 from collections.abc import Callable
 from inspect import Parameter, signature
@@ -17,6 +18,7 @@ import twat_video as video
 from twat_video import batch, genai
 from twat_video.ffmpeg import stream_duration
 from twat_video.folders import run_batch, scan_folder
+from twat_video.similarity import VIDEO_SUFFIXES
 
 
 def _show(result: object) -> object:
@@ -41,15 +43,36 @@ def _own_output(func: Callable[..., Any], path: Path) -> bool:
     return func is video.change_fps and bool(re.search(r"-\d+(?:\.\d+)?(?:e[+-]\d+)?fps$", path.stem))
 
 
-def _folder(func: Callable[..., Any], *args: Any, recursive: bool | None = None, **kwargs: Any) -> object:
+def _encode_output(options: dict[str, Any], output: str | None) -> None:
+    """Take the output from `--output`, and refuse a second positional video that is probably an input."""
+    second = options.get("output_path")
+    if output is not None:
+        if second is not None:
+            msg = "give either an output path or --output, not both"
+            raise ValueError(msg)
+        options["output_path"] = output
+    elif second and Path(second).suffix.lower() in VIDEO_SUFFIXES and Path(second).is_file():
+        msg = f"encode takes one input and {second} exists. To write over it, use --output {second} --overwrite"
+        raise ValueError(msg)
+
+
+def _folder(
+    func: Callable[..., Any],
+    *args: Any,
+    recursive: bool | None = None,
+    output: str | None = None,
+    **kwargs: Any,
+) -> object:
     """Run a single-file command for each file in a folder, reporting all failures."""
     options = signature(func).bind(*args, **kwargs).arguments
+    if func is video.encode_video:
+        _encode_output(options, output)
     raw_input = options.pop("input_path")
     if not raw_input or not (folder := Path(raw_input)).is_dir():
         if recursive:
             msg = f"--recursive needs a folder, got {raw_input}"
             raise ValueError(msg)
-        return _show(func(*args, **kwargs))
+        return _show(func(raw_input, **options))
     if func is video.fix_srt:
         batch.fix_srt_folder(folder, recursive=recursive is not False, **options)
         return None
@@ -127,10 +150,12 @@ def _command(func: Callable[..., Any]) -> Callable[..., Any]:
         return _show(result)
 
     if func in _RECURSIVE:
-        # Only a folder run has this option, so the library functions do not take it.
+        # These options only make sense on the command line, so the library functions do not take them.
         spec = signature(func)
-        option = Parameter("recursive", Parameter.KEYWORD_ONLY, default=_RECURSIVE[func], annotation=bool)
-        run.__dict__["__signature__"] = spec.replace(parameters=[*spec.parameters.values(), option])
+        options = [Parameter("recursive", Parameter.KEYWORD_ONLY, default=_RECURSIVE[func], annotation=bool)]
+        if func is video.encode_video:
+            options.append(Parameter("output", Parameter.KEYWORD_ONLY, default=None, annotation=str | None))
+        run.__dict__["__signature__"] = spec.replace(parameters=[*spec.parameters.values(), *options])
     return run
 
 
@@ -231,14 +256,27 @@ _FUNCTIONS: dict[str, Callable[..., Any]] = {
 COMMANDS: dict[str, Callable[..., Any]] = {verb: _command(func) for verb, func in _FUNCTIONS.items()}
 
 
+def _stop(number: int, _frame: object) -> None:
+    raise SystemExit(128 + number)
+
+
+def _run(commands: Any, *, name: str) -> None:
+    """Run the CLI so that SIGTERM ends FFmpeg and removes temporary files, as Ctrl-C does."""
+    previous = signal.signal(signal.SIGTERM, _stop)
+    try:
+        run_cli(commands, name=name)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 def main() -> None:
     """Run the twat-video CLI."""
-    run_cli(COMMANDS, name="twat-video")
+    _run(COMMANDS, name="twat-video")
 
 
 # `cmd_crop_scale` and friends, referenced by [project.scripts].
 for verb, command in COMMANDS.items():
-    globals()[f"cmd_{verb.replace('-', '_')}"] = functools.partial(run_cli, command, name=f"twat-video-{verb}")
+    globals()[f"cmd_{verb.replace('-', '_')}"] = functools.partial(_run, command, name=f"twat-video-{verb}")
 
 
 if __name__ == "__main__":

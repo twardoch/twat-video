@@ -124,3 +124,44 @@ def test_merge_by_gap_when_title_preview_then_needs_no_card(tmp_path: Path, clip
     assert "overlay" in " ".join(result.command) and not list(tmp_path.iterdir())
     with pytest.raises(ValueError, match="title"):
         merge_by_gap(tmp_path / "m.mp4", clips["sound"], title=-1)
+
+
+def test_title_when_script_needs_another_font_then_finds_one_or_fails(tmp_path: Path) -> None:
+    pytest.importorskip("PIL")
+    from PIL import Image
+
+    from twat_video.titles import find_font, missing_characters, title_card
+
+    default = find_font("Film")(32)
+    assert missing_characters(default, "Film 1") == ""
+    assert missing_characters(default, "a\u4e2d\u4e2d") == "\u4e2d"
+    for title in ("Za\u017c\u00f3\u0142\u0107", "\u041f\u0440\u0438\u0432\u0435\u0442", "\u4e2d\u6587"):
+        try:
+            title_card(tmp_path / "a.png", title, (320, 240), "000000")
+        except ValueError as exc:
+            assert "--font" in str(exc)  # this machine has no suitable font
+        else:
+            assert Image.open(tmp_path / "a.png").getbbox()
+    with pytest.raises(ValueError, match="--font"):
+        title_card(tmp_path / "b.png", "\U00013000", (320, 240), "000000")
+    assert not (tmp_path / "b.png").exists()
+
+
+def test_title_when_font_is_named_then_uses_only_that(tmp_path: Path, clips: dict) -> None:
+    pytest.importorskip("PIL")
+    from PIL import ImageFont
+
+    from twat_video.titles import clean_title
+
+    small = tmp_path / "small.ttf"
+    small.write_bytes(ImageFont.load_default(size=20).font_bytes)
+    source = Path(shutil.copy(clips["silent"], tmp_path / "two\nlines.mp4"))
+    assert clean_title(source.stem) == "two lines" and clean_title("o\u0301") == "\u00f3"
+    target = tmp_path / "m.mp4"
+    merge_by_gap(target, source, title=0.2, hold=0, gap=0, font=str(small))
+    assert target.exists()
+    foreign = Path(shutil.copy(clips["silent"], tmp_path / "\u4e2d.mp4"))
+    with pytest.raises(ValueError, match=r"small[.]ttf has no \u4e2d"):
+        merge_by_gap(tmp_path / "n.mp4", foreign, title=0.2, font=str(small))
+    with pytest.raises(ValueError, match="cannot open the font"):
+        merge_by_gap(tmp_path / "n.mp4", source, title=0.2, font="absent.ttf")

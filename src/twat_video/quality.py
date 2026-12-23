@@ -1,4 +1,4 @@
-"""Pick a CRF by SSIM and compare an encoded video with its original."""
+"""Pick a CRF by SSIM and compare videos with their originals."""
 # this_file: src/twat_video/quality.py
 
 import re
@@ -7,11 +7,14 @@ import warnings
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from twat_video.ffmpeg import EVEN_SIZE, file_arg, media_info, run_ffmpeg
+from twat_video.ffmpeg import EVEN_SIZE, count_frames, file_arg, media_info, run_ffmpeg
+from twat_video.integrity import WINDOW, check_intact, same_length, sound_levels, spans
 
 _SAMPLE_SECONDS = 8.0
 MAX_MSE = 13.0  # mean squared error over the whole video, about 37 dB
 _DAMAGED = 10  # one frame this many times over the limit is damaged, not merely compressed
+_MAX_LEVEL = 3.0  # dB between the audio levels of the same moment
+_MAX_DELAY = 0.1  # seconds between the start of picture and sound
 # Pair frames by number. Containers round timestamps differently.
 _PAIR = "settb=1/1000,setpts=N*40"
 
@@ -41,10 +44,13 @@ def choose_crf(
     with tempfile.TemporaryDirectory() as tmp:
         reference = Path(tmp) / "reference.mp4"
         run_ffmpeg([
-            "-ss", f"{start:.3f}", "-i", file_arg(source), "-t", f"{_SAMPLE_SECONDS:g}", "-map", "0:v:0",
+            *(["-ss", f"{start:.3f}"] if start else []), "-i", file_arg(source), "-t", f"{_SAMPLE_SECONDS:g}", "-map", "0:V:0",
             "-vf", EVEN_SIZE, "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-pix_fmt", "yuv420p",
             str(reference),
         ])  # fmt: skip
+        if not count_frames(reference):
+            msg = f"cannot take a sample from {source}. Use --crf instead of --auto-crf"
+            raise RuntimeError(msg)
         chosen = None
         for crf in candidates:
             candidate = Path(tmp) / f"{crf}.mp4"
@@ -58,14 +64,34 @@ def choose_crf(
     return chosen
 
 
-def same_length(before: float | None, after: float | None) -> bool:
-    """Unknown lengths pass; otherwise allow half a second or 1%."""
-    return not before or not after or abs(before - after) <= max(0.5, before * 0.01)
+def _compare_sound(original: str | Path, encoded: str | Path) -> str:
+    """Why the first audio tracks differ in start, length or level, or an empty string."""
+    before, after = spans(original), spans(encoded)
+    if before.audio is None or after.audio is None or before.video is None or after.video is None:
+        return "the audio timing is unknown"
+    delays = [span.audio[0] - span.video[0] for span in (before, after) if span.audio and span.video]
+    if abs(delays[0] - delays[1]) > _MAX_DELAY:
+        return f"audio starts {delays[1]:.2f}s after the picture, expected {delays[0]:.2f}s"
+    levels = [sound_levels(path) for path in (original, encoded)]
+    lengths = [len(level) * WINDOW for level in levels]
+    if not same_length(*lengths):
+        return f"audio length {lengths[1]:.2f}s, expected {lengths[0]:.2f}s"
+    for one, other in (levels, levels[::-1]):
+        for i, level in enumerate(one[:-1]):  # the last piece can be a few samples long
+            near = other[max(0, i - 1) : i + 2]  # codecs move sound by a few milliseconds
+            if near and not min(near) - _MAX_LEVEL <= level <= max(near) + _MAX_LEVEL:
+                return f"audio level near {i * WINDOW:.1f}s"
+    return ""
 
 
 def compare_videos(original: str | Path, encoded: str | Path, *, audio: bool = True, max_mse: float = MAX_MSE) -> None:
-    """Raise RuntimeError unless `encoded` matches the size, length, frames, picture and sound of `original`."""
-    before, after = (media_info(path, exact=True, need_audio_duration=audio) for path in (original, encoded))
+    """Raise RuntimeError unless `encoded` matches the size, length, frames, picture and sound of `original`.
+
+    An original that is damaged or shorter than it declares fails too, because a
+    faithful copy of it would hide the loss.
+    """
+    check_intact(original)
+    before, after = (media_info(path, exact=True) for path in (original, encoded))
 
     def fail(reason: str) -> None:
         msg = f"output does not match the original: {reason}"
@@ -77,13 +103,14 @@ def compare_videos(original: str | Path, encoded: str | Path, *, audio: bool = T
     if after.frames != before.frames:
         fail(f"{after.frames} frames, expected {before.frames}")
     if not same_length(before.duration, after.duration):
-        fail(f"length {after.duration:.2f}s, expected {before.duration:.2f}s")
+        known = [f"{d:.2f}s" if d else "unknown" for d in (after.duration, before.duration)]
+        fail(f"length {known[0]}, expected {known[1]}")
     if audio and before.has_audio:
         if not after.has_audio:
             fail("audio is missing")
-        if not same_length(before.audio_duration, after.audio_duration):
-            fail(f"audio length {after.audio_duration:.2f}s, expected {before.audio_duration:.2f}s")
-    graph = f"[0:v:0]{_PAIR},format=yuv420p[a];[1:v:0]{_PAIR},{EVEN_SIZE},format=yuv420p[b];[a][b]psnr=stats_file=-"
+        if reason := _compare_sound(original, encoded):
+            fail(reason)
+    graph = f"[0:v:0]{_PAIR},format=yuv420p[a];[1:V:0]{_PAIR},{EVEN_SIZE},format=yuv420p[b];[a][b]psnr=stats_file=-"
     result = run_ffmpeg(
         ["-i", file_arg(encoded), "-i", file_arg(original), "-filter_complex", graph, "-f", "null", "-"]
     )
