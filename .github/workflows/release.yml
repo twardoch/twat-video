@@ -63,8 +63,7 @@ jobs:
         env:
           TAG: ${{ needs.tag.outputs.tag }}
         run: |
-          ls dist/
-          ls dist/*-"${TAG#v}"-*.whl >/dev/null || ls dist/*-"${TAG#v}".tar.gz >/dev/null
+          ls dist/*-"${TAG#v}"-*.whl dist/*-"${TAG#v}".tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: dist
