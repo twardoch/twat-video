@@ -1,0 +1,121 @@
+"""Regression cases for rendered frames and FFmpeg file handling."""
+# this_file: tests/test_render.py
+
+import subprocess
+from pathlib import Path
+
+import pytest
+from conftest import gray_values, make_ramp
+
+import twat_video as video
+from twat_video.ffmpeg import media_info
+
+
+@pytest.fixture(scope="module")
+def odd(clips: dict) -> Path:
+    source = clips["sound"].parent / "odd.mkv"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=161x121:rate=25:duration=0.4",
+        "-c:v", "ffv1", "-pix_fmt", "yuv420p", str(source),
+    ], check=True)  # fmt: skip
+    return source
+
+
+@pytest.mark.parametrize(
+    "verb",
+    [
+        "h264",
+        "h265",
+        "negate",
+        "mask_half",
+        "grain",
+        "change_fps",
+        "reverse_video",
+        "split_parts",
+        "in_out",
+        "predub",
+        "shorten",
+    ],
+)
+def test_reencode_when_odd_then_pads(tmp_path: Path, odd: Path, clips: dict, verb: str) -> None:
+    target = tmp_path / "out.mp4"
+    if verb in {"h264", "h265"}:
+        video.encode_video(odd, target, codec=verb, speed="ultrafast")
+    elif verb == "predub":
+        video.predub(odd, clips["tone"], target)
+    elif verb == "split_parts":
+        target = video.split_parts(odd, tmp_path, parts=2)[0].outputs[0]
+    elif verb == "shorten":
+        video.shorten(odd, 5, target)
+    elif verb == "in_out":
+        video.in_out(odd, target, fadein=3)
+    else:
+        getattr(video, verb)(odd, target)
+    info = media_info(target)
+    assert (info.width, info.height) == (162, 122)
+    assert info.frames > 0
+
+
+@pytest.mark.usefixtures("clips")
+@pytest.mark.parametrize("ext", ["mp4", "mkv"])
+def test_first_last_when_audio_outlasts_video_then_pixels_match(tmp_path: Path, ext: str) -> None:
+    source = make_ramp(tmp_path / f"long.{ext}", seconds=1, audio_seconds=4)
+    video.first_last_frames(source)
+    values = gray_values(source)
+    assert gray_values(tmp_path / "long-0.png") == pytest.approx(values[:1], abs=2)
+    assert gray_values(tmp_path / "long-n.png") == pytest.approx(values[-1:], abs=2)
+
+
+@pytest.mark.usefixtures("clips")
+def test_mkv_when_long_audio_then_uses_video_frames(tmp_path: Path) -> None:
+    source = make_ramp(tmp_path / "long.mkv", seconds=1, audio_seconds=4)
+    info = media_info(source)
+    assert (info.frames, info.duration) == (25, 1)
+    parts = video.split_parts(source, parts=2)
+    assert [len(gray_values(part.outputs[0])) for part in parts] == [12, 13]
+    video.in_out(source, tmp_path / "fade.mp4", fadeout=10)
+    assert gray_values(tmp_path / "fade.mp4")[-1] < 15
+    samples = video.sample_frames(source, count=4)
+    assert len(samples) == 4 and all(s.outputs[0].is_file() for s in samples)
+
+
+@pytest.mark.parametrize("name", ["st[1]", "v1.2"])
+def test_images_to_video_when_folder_has_special_chars_then_literal(tmp_path: Path, clips: dict, name: str) -> None:
+    folder = tmp_path / name
+    video.sample_frames(clips["sound"], folder, count=2, ext="png")
+    video.images_to_video(folder)
+    assert media_info(tmp_path / f"{name}.mp4").frames == 2
+
+
+def test_target_size_when_audio_copy_then_error(clips: dict) -> None:
+    with pytest.raises(ValueError, match="copy"):
+        video.encode_video(clips["sound"], target_size=1, audio="copy", dry_run=True)
+
+
+def test_target_size_when_preview_then_both_passes(tmp_path: Path, clips: dict) -> None:
+    from twat_video.__main__ import COMMANDS
+
+    target = tmp_path / "file.mp4"
+    preview = COMMANDS["encode"](clips["sound"], target, target_size=1, dry_run=True)
+    assert "-pass 1" in preview and "-pass 2" in preview
+    assert not target.exists()
+
+
+def test_framedrop_when_defaults_then_keeps_three_in_six(tmp_path: Path, clips: dict) -> None:
+    pytest.importorskip("numpy")
+    target = tmp_path / "half.mp4"
+    video.framedrop(clips["ramp"], target)
+    assert len(gray_values(target)) == 30
+
+
+@pytest.mark.parametrize("codec", ["h264", "h265"])
+def test_encode_when_odd_yuv444_then_pads_for_yuv420(tmp_path: Path, odd: Path, codec: str) -> None:
+    source = tmp_path / "odd444.mkv"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(odd), "-c:v", "ffv1", "-pix_fmt", "yuv444p", str(source)],
+        check=True,
+    )
+    target = tmp_path / "even.mp4"
+    video.encode_video(source, target, codec=codec, speed="ultrafast")
+    info = media_info(target)
+    assert (info.width, info.height) == (162, 122)

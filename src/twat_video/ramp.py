@@ -5,8 +5,8 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
-from twat_video.ffmpeg import CommandResult, media_info, render
-from twat_video.transform import default_output
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, media_info, render
+from twat_video.transform import color_hex, default_output
 
 
 @dataclass(frozen=True)
@@ -93,19 +93,22 @@ def in_out(
     fadein: int = 0,
     fadeout: int = 0,
     fadein_color: str = "000000",
-    fadeout_color: str = "000000",
+    fadeout_color: str | None = None,
     start_speed: float = 100,
-    start_frames: int = 0,
+    start_frames: int = 30,
     mid_speed: float = 100,
     end_speed: float = 100,
-    end_frames: int = 0,
+    end_frames: int = 30,
     fps: float | None = None,
+    mute: bool = False,
     overwrite: bool = False,
     dry_run: bool = False,
 ) -> CommandResult:
     """Fade in/out (lengths in frames) and ramp the speed (percent) at either end.
 
-    Audio is kept for fades only; a speed change drops it.
+    Unless muted, the first audio track plays at its original speed and length,
+    so it can finish before or after a retimed video. Fade-out uses the fade-in
+    colour unless specified separately.
     """
     info = media_info(input_path)
     rate = fps or info.fps
@@ -117,19 +120,23 @@ def in_out(
     )
     filters, frames = [], total
     if changes_speed or fps is not None:
+        # On short clips the ending transition takes precedence, as in the source.
+        end_frames = min(total, end_frames) if end_speed != mid_speed else 0
+        start_frames = min(total - end_frames, start_frames) if start_speed != mid_speed else 0
         ramp = Ramp(
             total, start_speed / 100 if start_frames else 1.0, start_frames, mid_speed / 100,
             end_speed / 100 if end_frames else 1.0, end_frames,
         )  # fmt: skip
         frames = round(ramp.time(total) * rate / info.fps)
         filters += [f"setpts='({ramp.expression()})/{info.fps:.8g}/TB'", f"fps={rate:.8g}"]
-    # Fire turns an all-digit colour such as 000000 into the integer 0.
-    colors = [f"{c:06d}" if isinstance(c, int) else c for c in (fadein_color, fadeout_color)]
-    filters += fade_filters(frames, fadein, fadeout, colors[0], colors[1])
+    in_color = color_hex(fadein_color)
+    out_color = in_color if fadeout_color is None else color_hex(fadeout_color)
+    filters += fade_filters(frames, fadein, fadeout, in_color, out_color)
     if not filters:
         msg = "nothing to do: give --fadein, --fadeout or a speed ramp"
         raise ValueError(msg)
-    args = ["-i", str(input_path), "-vf", ",".join(filters)]
-    args += ["-an"] if changes_speed else ["-c:a", "copy"]
+    args = ["-i", str(input_path), "-map", "0:v:0", "-vf", ",".join([*filters, EVEN_SIZE])]
     output = output_path or default_output(input_path, "_inout")
+    codec = "libopus" if Path(output).suffix.lower() == ".webm" else "aac"
+    args += ["-an"] if mute else ["-map", "0:a:0?", "-c:a", codec]
     return render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run)

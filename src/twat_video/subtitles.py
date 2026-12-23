@@ -1,12 +1,13 @@
 """Subtitle extraction and SRT timing repair."""
 # this_file: src/twat_video/subtitles.py
 
+import codecs
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from twat_video.ffmpeg import CommandResult, check_outputs, ffprobe_json, render
+from twat_video.ffmpeg import CommandResult, atomic_output, check_outputs, ffprobe_json, render
 
 TEXT_CODECS = {"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}
 LANGUAGES = {
@@ -16,13 +17,20 @@ LANGUAGES = {
     "tur": "tr", "heb": "he", "tha": "th", "vie": "vi", "hin": "hi", "rus": "ru",
     "jpn": "ja", "kor": "ko", "chi": "zh", "zho": "zh", "ara": "ar", "cze": "cs",
     "ces": "cs", "hun": "hu", "ukr": "uk",
+    "english": "en", "french": "fr", "german": "de", "spanish": "es", "italian": "it",
+    "portuguese": "pt", "dutch": "nl", "polish": "pl", "swedish": "sv", "norwegian": "no",
+    "danish": "da", "finnish": "fi", "greek": "el", "turkish": "tr", "hebrew": "he",
+    "thai": "th", "vietnamese": "vi", "hindi": "hi", "russian": "ru", "japanese": "ja",
+    "korean": "ko", "chinese": "zh", "arabic": "ar", "czech": "cs", "hungarian": "hu",
+    "ukrainian": "uk", "français": "fr", "deutsch": "de", "español": "es", "italiano": "it",
+    "nederlands": "nl", "nb": "no",
 }  # fmt: skip
 _TIME = re.compile(r"(\d+):(\d\d):(\d\d)[,.](\d{3})")
 
 
 def language_code(tag: str) -> str:
     """Two-letter code where known, else the tag itself (`und` if empty)."""
-    low = tag.strip().lower().split("-")[0]
+    low = tag.strip().lower().replace("_", "-").split("-")[0]
     return LANGUAGES.get(low, low or "und")
 
 
@@ -55,7 +63,7 @@ def extract_subtitles(
     overwrite: bool = False,
     dry_run: bool = False,
 ) -> list[CommandResult]:
-    """Write every text subtitle track (optionally only `lang`) to an SRT file."""
+    """Write text tracks to SRT. Filter with `--lang en,fr` or names like `--lang english`."""
     source = Path(input_path)
     data = ffprobe_json(source)
     assert isinstance(data, dict)  # noqa: S101
@@ -187,12 +195,20 @@ def fix_srt(
     """
     source = Path(input_path)
     output = Path(output_path or source.with_suffix(".fixed.srt"))
-    cues = parse_srt(source.read_text(encoding=encoding))
+    data = source.read_bytes()
+    if codecs.lookup(encoding).name in {"utf-8", "utf-8-sig"}:
+        encoding = "utf-8-sig" if data.startswith(codecs.BOM_UTF8) else "utf-8"
+    original = data.decode(encoding)
+    newline = "\r\n" if "\r\n" in original else "\r" if "\r" in original else "\n"
+    cues = parse_srt(original.replace(newline, "\n"))
     text = format_srt(fix_timing(cues, min_duration=min_duration, min_gap=min_gap))
+    if not original.endswith(("\r", "\n")):
+        text = text.removesuffix("\n")
+    text = text.replace("\n", newline)
     if dry_run:
         return text
-    check_outputs([output], () if overwrite else [source], overwrite=overwrite)
-    partial = output.with_name(f".{output.name}.part")
-    partial.write_text(text, encoding="utf-8")
-    partial.replace(output)
+    if not (overwrite and output == source):
+        check_outputs([output], [source], overwrite=overwrite)
+    with atomic_output(output, overwrite=overwrite) as partial:
+        partial.write_bytes(text.encode(encoding))
     return output

@@ -3,10 +3,11 @@
 
 import os
 import tempfile
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from twat_video.ffmpeg import CommandResult, check_outputs, media_info, render, run_ffmpeg
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, check_outputs, file_arg, media_info, render, run_ffmpeg
 
 AUDIO_MODES = ("auto", "copy", "aac", "none")
 
@@ -56,7 +57,18 @@ def audio_args(mode: str, source_codec: str, bitrate: str) -> list[str]:
 def video_args(preset: Preset, *, bitrate: int | None = None) -> list[str]:
     """Video options: constant quality, or `bitrate` kbit/s."""
     quality = ["-b:v", f"{bitrate}k"] if bitrate else ["-crf", str(preset.crf)]
-    return ["-c:v", preset.library, "-preset", preset.speed, *quality, *preset.extra, "-pix_fmt", "yuv420p"]
+    return [
+        "-vf",
+        EVEN_SIZE,
+        "-c:v",
+        preset.library,
+        "-preset",
+        preset.speed,
+        *quality,
+        *preset.extra,
+        "-pix_fmt",
+        "yuv420p",
+    ]
 
 
 def encode_video(
@@ -71,10 +83,11 @@ def encode_video(
     audio_bitrate: str = "128k",
     overwrite: bool = False,
     dry_run: bool = False,
-) -> CommandResult:
+) -> CommandResult | list[CommandResult]:
     """Re-encode a video as h265, h264 or av1 (MP4).
 
     Quality comes from `crf`, or `target_size` in MiB (two passes for x264/x265).
+    Target size requires a known audio budget, so it cannot use `audio=copy`.
     """
     if codec not in PRESETS:
         msg = f"codec must be one of {', '.join(PRESETS)}, got {codec}"
@@ -83,12 +96,15 @@ def encode_video(
     if crf is not None and target_size is not None:
         msg = "give either --crf or --target-size, not both"
         raise ValueError(msg)
+    if target_size is not None and audio == "copy":
+        msg = "--target-size cannot be used with --audio copy"
+        raise ValueError(msg)
     preset = replace(preset, crf=preset.crf if crf is None else crf, speed=str(speed or preset.speed))
     source = Path(input_path)
     output = Path(output_path or source.with_name(f"{source.stem}_{codec}.mp4"))
     check_outputs([output], [source], overwrite=overwrite)
     probed = source.is_file()
-    info = media_info(source) if probed or target_size else None
+    info = media_info(source) if probed or target_size is not None else None
     sound = audio_args(audio, info.audio_codec if info else "", audio_bitrate)
     head = ["-i", str(source), "-map", "0:v:0", "-map", "0:a:0?"]
     tail = [*sound, "-movflags", "+faststart"]
@@ -100,11 +116,14 @@ def encode_video(
         if info.has_audio and audio != "none":
             tail = ["-c:a", "aac", "-b:a", audio_bitrate, "-movflags", "+faststart"]
     args = [*head, *video_args(preset, bitrate=bitrate), *tail]
-    if bitrate and codec != "av1" and not dry_run:
-        with tempfile.TemporaryDirectory() as tmp:
+    if bitrate and codec != "av1":
+        with nullcontext(".") if dry_run else tempfile.TemporaryDirectory() as tmp:
             log = str(Path(tmp) / "pass")
-            first = [*head[:4], *video_args(preset, bitrate=bitrate), "-an"]
-            run_ffmpeg([*first, "-pass", "1", "-passlogfile", log, "-f", "null", os.devnull])
+            first = ["-i", file_arg(source), "-map", "0:v:0", *video_args(preset, bitrate=bitrate), "-an"]
+            analysis = run_ffmpeg(
+                [*first, "-pass", "1", "-passlogfile", log, "-f", "null", os.devnull], dry_run=dry_run
+            )
             args = [*args, "-pass", "2", "-passlogfile", log]
-            return render(args, output, inputs=[source], overwrite=overwrite)
+            result = render(args, output, inputs=[source], overwrite=overwrite, dry_run=dry_run)
+            return [analysis, result] if dry_run else result
     return render(args, output, inputs=[source], overwrite=overwrite, dry_run=dry_run)

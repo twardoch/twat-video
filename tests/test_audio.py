@@ -20,8 +20,9 @@ def test_dub_when_silent_video_then_gets_audio_and_is_shortest(tmp_path: Path, c
 
 
 def test_predub_when_audio_longer_then_video_stretched(tmp_path: Path, clips: dict) -> None:
-    predub(clips["silent"], clips["tone"], tmp_path / "p.mp4")
+    result = predub(clips["silent"], clips["tone"], tmp_path / "p.mp4")
     assert media_info(tmp_path / "p.mp4").duration == pytest.approx(2, abs=0.15)
+    assert result.command[result.command.index("-crf") + 1] == "18"
 
 
 def test_dub_folder_when_names_match_then_one_output_each(tmp_path: Path, clips: dict) -> None:

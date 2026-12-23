@@ -7,12 +7,15 @@ from itertools import pairwise
 from pathlib import Path
 
 from twat_video.ffmpeg import (
+    EVEN_SIZE,
     CommandResult,
     MediaInfo,
     check_outputs,
+    file_arg,
     media_info,
     render,
 )
+from twat_video.transform import color_hex
 
 _THUMB = 64  # side of the grey thumbnails used to match frames
 
@@ -66,10 +69,11 @@ def split_parts(
         folder.mkdir(parents=True, exist_ok=True)
     results = []
     for (start, end), target in zip(bounds, targets, strict=True):
-        args = ["-i", str(source), "-vf", f"trim=start_frame={start}:end_frame={end},setpts=PTS-STARTPTS"]
+        video = f"trim=start_frame={start}:end_frame={end},setpts=PTS-STARTPTS,{EVEN_SIZE}"
+        args = ["-i", str(source), "-vf", video, "-crf", "18"]
         if info.has_audio:
             span = f"atrim={start / info.fps:.6f}:{end / info.fps:.6f},asetpts=PTS-STARTPTS"
-            args += ["-af", span]
+            args += ["-af", span, "-b:a", "192k"]
         results.append(render(args, target, inputs=[source], overwrite=overwrite, dry_run=dry_run))
     return results
 
@@ -140,7 +144,7 @@ def best_cut(tail: Sequence[bytes], head: Sequence[bytes]) -> tuple[int, int]:
 def thumbnails(path: str | Path) -> list[bytes]:
     """Every frame of `path` as a small grey image."""
     command = [
-        "ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:v:0",
+        "ffmpeg", "-v", "error", "-nostdin", "-i", file_arg(path), "-map", "0:v:0",
         "-vf", f"scale={_THUMB}:{_THUMB},format=gray", "-f", "rawvideo", "-",
     ]  # fmt: skip
     done = subprocess.run(command, capture_output=True, check=False)  # noqa: S603
@@ -176,8 +180,7 @@ def _join(
 ) -> CommandResult:
     check_outputs([output], inputs, overwrite=overwrite)
     infos = [media_info(path) for path in inputs]
-    hex_color = f"{color:06d}" if isinstance(color, int) else color.lstrip("#")
-    graph, audio = concat_graph(infos, trims, hold=hold, gap=gap, color=hex_color)
+    graph, audio = concat_graph(infos, trims, hold=hold, gap=gap, color=color_hex(color))
     args = [part for path in inputs for part in ("-i", str(path))]
     args += ["-filter_complex", graph, "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p"]
     if audio:
@@ -216,8 +219,9 @@ def merge_by_gap(
     overwrite: bool = False,
     dry_run: bool = False,
 ) -> CommandResult:
-    """Merge clips, holding their first and last frames, with solid gaps between.
+    """Hold each clip's first and last frames and add a solid gap at both ends.
 
+    The result starts and ends with one gap and has two gaps between clips.
     A single directory argument stands for its video files in name order.
     """
     if len(input_paths) == 1 and Path(input_paths[0]).is_dir():

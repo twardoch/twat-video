@@ -1,6 +1,7 @@
 """Geometry math and rendered geometry."""
 # this_file: tests/test_transform.py
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -36,9 +37,10 @@ def test_resolve_crop_when_impossible_then_raises() -> None:
 
 def test_crop_scale_filter_when_post_scale_then_crop_first() -> None:
     assert crop_scale_filter((200, 100), crop="100x", scale="50%x", post_scale=True) == (
-        "crop=100:100:50:0,scale=100:100"
+        "crop=100:100:50:0,scale=100:100:flags=lanczos"
     )
-    assert crop_scale_filter((200, 100), scale="x50", crop="50x") == "scale=100:50,crop=50:50:25:0"
+    assert crop_scale_filter((200, 100), scale="x50", crop="50x") == "scale=100:50:flags=lanczos,crop=50:50:25:0"
+    assert "scale=100:50:flags=lanczos" in crop_scale("a.mp4", scale="100x50", dry_run=True).command
 
 
 def test_crop_scale_when_nothing_asked_then_raises() -> None:
@@ -59,7 +61,8 @@ def test_half_mask_negate_when_rendered_then_sized(tmp_path: Path, clips: dict, 
     mask_half(clips[name], tmp_path / "mask.mp4", half="R", color=0)
     mask_half(clips[name], tmp_path / "cut.mp4", crop=True)
     negate(clips[name], tmp_path / "neg.mp4")
-    sizes = {p.stem: (media_info(p).width, media_info(p).height) for p in tmp_path.iterdir()}
+    infos = {p.stem: media_info(p) for p in tmp_path.iterdir()}
+    sizes = {name: (info.width, info.height) for name, info in infos.items()}
     assert sizes == {"half": (80, 60), "mask": (160, 120), "cut": (80, 120), "neg": (160, 120)}
 
 
@@ -68,3 +71,19 @@ def test_mask_half_when_bad_side_or_color_then_raises() -> None:
         mask_half("a.mp4", half="x", dry_run=True)
     with pytest.raises(ValueError, match="hex"):
         mask_half("a.mp4", color="red", dry_run=True)
+
+
+def test_mask_and_negate_when_ramp_then_right_black_and_brightness_inverted(tmp_path: Path, clips: dict) -> None:
+    from conftest import gray_values
+
+    original = gray_values(clips["ramp"])
+    neg, mask = tmp_path / "neg.mp4", tmp_path / "mask.mp4"
+    negate(clips["ramp"], neg)
+    mask_half(clips["ramp"], mask, half="R", color="#000000")
+    assert gray_values(neg) == pytest.approx([255 - value for value in original], abs=7)
+    pixels = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(mask), "-vf", "scale=2:1:flags=neighbor,format=gray",
+         "-fps_mode", "passthrough", "-f", "rawvideo", "-"]
+    )  # fmt: skip
+    assert list(pixels[::2]) == pytest.approx(original, abs=2)
+    assert max(pixels[1::2]) <= 2

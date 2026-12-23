@@ -49,6 +49,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `extract-subtitles` writes every text track with language-tagged names.
 - `ken-burns` also builds slideshows from a folder.
 - `grain` takes presets.
+- `split-parts` deliberately re-encodes even three-way splits for frame-exact cuts.
+  By default it writes `<stem>_01.ext`, `<stem>_02.ext`, etc. beside the source.
+- `shorten` re-encodes the first N displayed frames and verifies the decoded count.
+- `reverse` defaults to 10-second chunks and CRF 8, with reversed sound unless muted.
+  `split-parts` and `predub` use CRF 18. `grain` restores film tuning and x264 settings.
+- `in-out` uses 30-frame ramps, accepts # colours and defaults the fade-out colour to
+  the fade-in colour. The first audio track plays at its original speed and length
+  even if video speed changes. Use `--mute` to omit it.
+- `framedrop` keeps three of six frames by default. `crop-scale` uses Lanczos.
+  `ken-burns` restores a 1.5 zoom limit by default and centres short soundtracks.
+- `encode --target-size` rejects `--audio copy` and previews both H.264 and H.265 passes.
+
+### Fixed
+
+- Protect input aliases, including hard links and case variants. Render to a temporary
+  sibling so a failed overwrite preserves the previous file. Create missing output folders.
+- Count video frames when metadata is missing. Longer audio no longer distorts MKV
+  splits, sampling, fades or last-frame extraction. Pad odd dimensions for encoding.
+- Handle relative paths with colons or leading dashes, and literal image folder names
+  containing brackets or dots.
+- `match` warns and skips unreadable files and recognises FLV and WMV.
+  `fix-srt` preserves encoding and line endings. `extract-subtitles` accepts language names.
+- Clarify gaps at clip boundaries and name the `genai` extra in the installation error.
 
 ### Removed
 

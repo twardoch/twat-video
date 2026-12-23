@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from twat_video.ffmpeg import CommandResult, check_outputs
+from twat_video.ffmpeg import CommandResult, atomic_output, check_outputs, file_arg
 
 METHODS = ("otsu", "mean", "fixed", "dither")
 
@@ -80,7 +80,7 @@ def apng(
     output = Path(output_path or Path(input_path).with_suffix(".png"))
     check_outputs([output], [input_path], overwrite=overwrite)
     command = [
-        "ffmpeg", "-v", "error", "-nostdin", "-i", str(input_path), "-map", "0:v:0",
+        "ffmpeg", "-v", "error", "-nostdin", "-i", file_arg(input_path), "-map", "0:v:0",
         "-vf", f"setpts=PTS/{speed:g},fps={fps:g},scale={width}:{height}:flags=lanczos,format=gray",
         "-f", "rawvideo", "-pix_fmt", "gray", "-",
     ]  # fmt: skip
@@ -93,8 +93,9 @@ def apng(
         raise RuntimeError(msg)
     frames = np.frombuffer(done.stdout, np.uint8).reshape(-1, height, width)
     images = [quantize(f, bits, method, threshold, invert=invert) for f in frames]
-    images[0].save(
-        output, format="PNG", save_all=True, append_images=images[1:],
-        duration=1000 / fps, loop=loops, disposal=0, blend=0, bits=bits,
-    )  # fmt: skip
+    with atomic_output(output, overwrite=overwrite) as temp:
+        images[0].save(
+            temp, format="PNG", save_all=True, append_images=images[1:],
+            duration=1000 / fps, loop=loops, disposal=0, blend=0, bits=bits,
+        )  # fmt: skip
     return CommandResult(command, 0, "", "", (output,))

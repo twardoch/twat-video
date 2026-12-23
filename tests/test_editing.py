@@ -1,6 +1,7 @@
 """Splitting, gluing and merging."""
 # this_file: tests/test_editing.py
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -25,8 +26,23 @@ def test_split_bounds_when_invalid_then_raises(modes: dict) -> None:
 
 @pytest.mark.parametrize("name", ["sound", "silent"])
 def test_split_parts_when_rendered_then_frame_exact(tmp_path: Path, clips: dict, name: str) -> None:
-    split_parts(clips[name], tmp_path, parts=2)
+    results = split_parts(clips[name], tmp_path, parts=2)
     assert [count_frames(p) for p in sorted(tmp_path.iterdir())] == [12, 13]
+    for result in results:
+        assert result.command[result.command.index("-crf") + 1] == "18"
+
+
+@pytest.mark.usefixtures("clips")
+def test_split_parts_when_remuxed_mkv_then_three_equal_pieces_beside_input(tmp_path: Path) -> None:
+    from conftest import gray_values, make_ramp
+
+    mp4 = make_ramp(tmp_path / "source.mp4", seconds=3, audio_seconds=3)
+    movie = mp4.with_suffix(".mkv")
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(mp4), "-c", "copy", str(movie)], check=True)
+    split_parts(movie, parts=3)
+    parts = [gray_values(tmp_path / f"source_{i:02}.mkv") for i in range(1, 4)]
+    assert [len(part) for part in parts] == [25, 25, 25]
+    assert [value for part in parts for value in part] == pytest.approx(gray_values(mp4), abs=2)
 
 
 def test_best_cut_when_frames_match_then_found() -> None:

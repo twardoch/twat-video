@@ -1,9 +1,10 @@
 """Video to stills and stills to video."""
 # this_file: src/twat_video/frames.py
 
+import glob
 from pathlib import Path
 
-from twat_video.ffmpeg import CommandResult, check_outputs, media_info, render
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, check_outputs, media_info, render
 
 
 def images_to_video(
@@ -18,16 +19,18 @@ def images_to_video(
 ) -> CommandResult:
     """Turn the images of a folder, in name order, into an H.264 video."""
     folder = Path(input_dir)
-    if not folder.is_dir() or not any(folder.glob(pattern)):
+    images = list(folder.glob(pattern))
+    if not images:
         msg = f"no {pattern} images in {folder}"
         raise FileNotFoundError(msg)
-    output = output_path or folder.with_suffix(".mp4")
+    output = output_path or Path(f"{folder}.mp4")
+    image_glob = Path(glob.escape(str(folder.absolute()))) / pattern
     args = [
-        "-framerate", f"{fps:g}", "-pattern_type", "glob", "-i", str(folder / pattern),
-        "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-crf", str(crf),
+        "-framerate", f"{fps:g}", "-pattern_type", "glob", "-i", str(image_glob),
+        "-vf", EVEN_SIZE, "-c:v", "libx264", "-crf", str(crf),
         "-pix_fmt", "yuv420p", "-movflags", "+faststart",
     ]  # fmt: skip
-    return render(args, output, overwrite=overwrite, dry_run=dry_run)
+    return render(args, output, inputs=images, overwrite=overwrite, dry_run=dry_run)
 
 
 def _still(
@@ -43,11 +46,7 @@ def _still(
     if select:
         args += ["-vf", select]
     args += ["-fps_mode", "passthrough", "-frames:v", "1", "-update", "1", "-q:v", "2"]
-    result = render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run)
-    if not dry_run and not output.exists():
-        msg = f"no frame was written to {output}"
-        raise RuntimeError(msg)
-    return result
+    return render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run)
 
 
 def extract_frame(
@@ -83,15 +82,11 @@ def first_last_frames(
     folder = Path(output_dir) if output_dir else source.parent
     first, last = (folder / f"{source.stem}-{tag}.{ext}" for tag in ("0", "n"))
     check_outputs([first, last], [source], overwrite=overwrite)
-    if not dry_run:
-        folder.mkdir(parents=True, exist_ok=True)
-    head = _still(source, first, [], None, overwrite=overwrite, dry_run=dry_run)
-    # Decode the last second and keep overwriting one image: the last one stays.
-    args = [
-        "-sseof", "-1", "-i", str(source), "-map", "0:v:0", "-update", "1", "-q:v", "2",
-    ]  # fmt: skip
-    tail = render(args, last, inputs=[source], overwrite=overwrite, dry_run=dry_run)
-    return [head, tail]
+    last_index = media_info(source).frames - 1
+    return [
+        extract_frame(source, first, overwrite=overwrite, dry_run=dry_run),
+        extract_frame(source, last, frame=last_index, overwrite=overwrite, dry_run=dry_run),
+    ]
 
 
 def sample_frames(
@@ -112,8 +107,6 @@ def sample_frames(
     duration = media_info(source).duration
     targets = [folder / f"{source.stem}-{i:02d}.{ext}" for i in range(1, count + 1)]
     check_outputs(targets, [source], overwrite=overwrite)
-    if not dry_run:
-        folder.mkdir(parents=True, exist_ok=True)
     return [
         _still(
             source, target, ["-ss", f"{(i + 0.5) * duration / count:.3f}"], None,

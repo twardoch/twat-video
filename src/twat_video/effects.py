@@ -5,7 +5,7 @@ import random
 from dataclasses import dataclass
 from pathlib import Path
 
-from twat_video.ffmpeg import CommandResult, media_info, render
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, media_info, render
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"}
 # preset -> (noise strength, saturation)
@@ -32,7 +32,11 @@ def grain(
     )
     source = Path(input_path)
     output = output_path or source.with_name(f"{source.stem}_grain{preset}{source.suffix}")
-    args = ["-i", str(source), "-vf", chain, "-c:v", "libx264", "-crf", "18", "-c:a", "copy"]
+    args = [
+        "-i", str(source), "-vf", f"{chain},{EVEN_SIZE}", "-c:v", "libx264", "-crf", "18",
+        "-tune", "film", "-x264opts", "no-dct-decimate=1:no-fast-pskip=1", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k",
+    ]  # fmt: skip
     return render(args, output, inputs=[source], overwrite=overwrite, dry_run=dry_run)
 
 
@@ -82,12 +86,12 @@ def shot_filter(shot: Shot, fps: int, width: int, height: int) -> str:
         f"crop={width * 2}:{height * 2},"
         f"zoompan=z='{between(shot.zoom)}':x='(iw-iw/zoom)*{between(shot.pan_x)}'"
         f":y='(ih-ih/zoom)*{between(shot.pan_y)}':d={frames}:s={width}x{height}:fps={fps},"
-        f"setsar=1,format=yuv420p"
+        f"setsar=1,{EVEN_SIZE},format=yuv420p"
     )
 
 
 def ken_burns_args(
-    shots: list[Shot], *, fps: int, width: int, height: int, audio: str | Path | None = None
+    shots: list[Shot], *, fps: int, width: int, height: int, audio: str | Path | None = None, audio_duration: float = 0
 ) -> list[str]:
     """Arguments rendering the shots back to back, with an optional soundtrack."""
     args = [part for shot in shots for part in ("-i", str(shot.image))]
@@ -98,9 +102,13 @@ def ken_burns_args(
     chains.append(f"{labels}concat=n={len(shots)}:v=1:a=0[v]")
     args += ["-filter_complex", ";".join(chains), "-map", "[v]", "-c:v", "libx264"]
     args += ["-pix_fmt", "yuv420p"]
+    duration = sum(s.seconds for s in shots)
     if audio:
         args += ["-map", f"{len(shots)}:a:0", "-c:a", "aac"]
-    return [*args, "-t", f"{sum(s.seconds for s in shots):g}"]
+        if 0 < audio_duration < duration:
+            delay_ms = round((duration - audio_duration) * 500)
+            args += ["-af", f"adelay={delay_ms}:all=1,apad"]
+    return [*args, "-t", f"{duration:g}"]
 
 
 def ken_burns(
@@ -109,7 +117,7 @@ def ken_burns(
     *,
     duration: float | None = None,
     fps: int = 30,
-    zoom: float = 1.15,
+    zoom: float = 1.5,
     size: str = "1920x1080",
     audio: str | Path | None = None,
     seed: int | None = None,
@@ -122,8 +130,9 @@ def ken_burns(
     """
     source = Path(input_path)
     width, height = (int(part) for part in str(size).split("x"))
+    audio_duration = media_info(audio).audio_duration if audio else 0
     if duration is None and audio:
-        duration = media_info(audio).audio_duration
+        duration = audio_duration
     if source.is_dir():
         images = sorted(p for p in source.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES)
         if not images or not duration:
@@ -131,8 +140,9 @@ def ken_burns(
             raise ValueError(msg)
         shots = plan_shots(images, duration, zoom=max(zoom, 1.0), seed=seed)
     else:
+        images = [source]
         shots = [Shot(source, duration or 5.0, (1.0, zoom))]
     output = output_path or source.with_name(f"{source.stem}_kenburns.mp4")
-    args = ken_burns_args(shots, fps=fps, width=width, height=height, audio=audio)
-    inputs = [shot.image for shot in shots] + ([audio] if audio else [])
+    args = ken_burns_args(shots, fps=fps, width=width, height=height, audio=audio, audio_duration=audio_duration)
+    inputs = [*images, audio] if audio else images
     return render(args, output, inputs=inputs, overwrite=overwrite, dry_run=dry_run)

@@ -21,17 +21,28 @@ from twat_video import (
     match,
     sample_frames,
 )
-from twat_video.effects import plan_shots
+from twat_video.effects import plan_shots, shot_filter
 from twat_video.encode import audio_args, video_bitrate
-from twat_video.ffmpeg import media_info
+from twat_video.ffmpeg import ffprobe_json, media_info
 from twat_video.similarity import rename_plan
 from twat_video.subtitles import Cue, fix_timing, format_srt, parse_srt, subtitle_names
 
 
 def test_grain_when_dry_run_then_noise_from_preset() -> None:
-    assert "noise=alls=10:allf=t" in " ".join(grain("a.mp4", "b.mp4", preset=2, dry_run=True).command)
+    command = " ".join(grain("a.mp4", "b.mp4", preset=2, dry_run=True).command)
+    assert "noise=alls=10:allf=t" in command
+    assert "-tune film" in command and "no-dct-decimate=1:no-fast-pskip=1" in command
     with pytest.raises(ValueError, match="preset"):
         grain("a.mp4", preset=9, dry_run=True)
+
+
+def test_grain_when_uniform_then_luma_varies(tmp_path: Path, clips: dict) -> None:
+    output = tmp_path / "grain.mp4"
+    grain(clips["ramp"], output, strength=40)
+    pixels = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(output), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+    )
+    assert max(pixels) - min(pixels) > 10
 
 
 def test_stills_when_extracted_then_images_exist(tmp_path: Path, clips: dict) -> None:
@@ -64,6 +75,31 @@ def test_plan_shots_when_seeded_then_fills_duration() -> None:
     assert shots == plan_shots([Path("a"), Path("b")], 20, seed=3)
 
 
+def test_ken_burns_when_short_audio_then_centred_with_silence(tmp_path: Path, clips: dict) -> None:
+    still = tmp_path / "shot.png"
+    extract_frame(clips["sound"], still)
+    out = tmp_path / "kb.mp4"
+    result = ken_burns(tmp_path, out, duration=3, audio=clips["tone"], size="65x65", seed=1)
+    assert media_info(out).width == 66
+    audio = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(out), "-ar", "8000", "-f", "u8", "-"])
+    assert len(audio) == pytest.approx(24000, abs=250)
+    assert max(audio[:3000]) < 131 and max(audio[-3000:]) < 131
+    assert max(audio[4000:20000]) > 135
+    shot = plan_shots([still], 3, zoom=1.5, seed=1)[0]
+    assert shot_filter(shot, 30, 65, 65) in " ".join(result.command)
+
+
+def test_ken_burns_when_output_aliases_unused_image_then_refused(tmp_path: Path) -> None:
+    images = [tmp_path / "a.png", tmp_path / "b.png"]
+    for path in images:
+        path.touch()
+    chosen = plan_shots(images, 1, seed=1)[0].image
+    target = tmp_path / "movie.mp4"
+    target.hardlink_to(next(path for path in images if path != chosen))
+    with pytest.raises(ValueError, match="also an input"):
+        ken_burns(tmp_path, target, duration=1, seed=1, dry_run=True, overwrite=True)
+
+
 def test_apng_when_rendered_then_one_bit(tmp_path: Path, clips: dict) -> None:
     pytest.importorskip("PIL")
     apng(clips["sound"], tmp_path / "a.png", width=32, height=24, fps=4)
@@ -78,6 +114,10 @@ def test_apng_when_rendered_then_one_bit(tmp_path: Path, clips: dict) -> None:
 def test_encode_video_when_codec_then_stream_matches(tmp_path: Path, clips: dict, codec: str) -> None:
     encode_video(clips["sound"], tmp_path / "e.mp4", codec=codec, speed=12 if codec == "av1" else "ultrafast")
     info = media_info(tmp_path / "e.mp4")
+    data = ffprobe_json(tmp_path / "e.mp4")
+    assert isinstance(data, dict)
+    video = next(stream for stream in data["streams"] if stream["codec_type"] == "video")
+    assert video["codec_name"] == ("hevc" if codec == "h265" else codec)
     assert info.audio_codec == "aac" and info.duration == pytest.approx(1, abs=0.15)
 
 
@@ -124,8 +164,22 @@ def test_fix_srt_when_default_output_then_original_untouched(tmp_path: Path) -> 
         fix_srt(source)
     with pytest.raises(ValueError, match="also an input"):
         fix_srt(source, source)
+    alias = tmp_path / "alias.srt"
+    alias.hardlink_to(source)
+    with pytest.raises(ValueError, match="also an input"):
+        fix_srt(source, alias, overwrite=True)
     fix_srt(source, source, overwrite=True)
     assert "00:00:00,800" in source.read_text()
+
+
+@pytest.mark.parametrize("encoding", ["latin-1", "utf-8", "utf-8-sig"])
+def test_fix_srt_when_crlf_then_preserves_encoding_and_endings(tmp_path: Path, encoding: str) -> None:
+    source = tmp_path / "subs.srt"
+    original = SRT.replace("Hi", "Hé").replace("\n", "\r\n").rstrip()
+    source.write_bytes(original.encode(encoding))
+    options = {"encoding": encoding} if encoding == "latin-1" else {}
+    fix_srt(source, source, overwrite=True, **options)
+    assert source.read_bytes() == original.replace(",100", ",800").encode(encoding)
 
 
 def test_subtitle_names_when_flags_and_repeats_then_unique() -> None:
@@ -145,6 +199,7 @@ def test_extract_subtitles_when_track_present_then_written(tmp_path: Path, clips
     )  # fmt: skip
     extract_subtitles(movie, tmp_path / "subs", lang="en")
     assert "Hi" in (tmp_path / "subs" / "movie.en.srt").read_text()
+    assert extract_subtitles(movie, lang="english", dry_run=True)[0].outputs == (tmp_path / "movie.en.srt",)
     with pytest.raises(ValueError, match="no matching"):
         extract_subtitles(movie, lang="de")
 
@@ -168,3 +223,19 @@ def test_match_when_visual_match_then_renamed_without_clobbering(tmp_path: Path,
     assert (source / "clip7.mp4").exists()
     match(source, refs)
     assert [p.name for p in source.iterdir()] == ["pattern.mp4"]
+
+
+def test_match_when_unreadable_then_warns_and_skips(tmp_path: Path, clips: dict) -> None:
+    pytest.importorskip("numpy")
+    refs = tmp_path / "refs"
+    refs.mkdir()
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(clips["silent"]), str(tmp_path / "old.flv"), str(refs / "new.wmv")],
+        check=True,
+    )
+    (tmp_path / "bad.mp4").write_bytes(b"x")
+    (refs / "broken.mov").write_bytes(b"x")
+    with pytest.warns(RuntimeWarning) as warnings:
+        match(tmp_path, refs)
+    assert len(warnings) == 2
+    assert (tmp_path / "new.flv").exists() and (tmp_path / "bad.mp4").read_bytes() == b"x"

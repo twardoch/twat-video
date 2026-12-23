@@ -19,7 +19,7 @@ def generate_video(
     try:
         twat_genai = import_module("twat_genai")
     except ImportError as exc:
-        msg = "twat_genai is required for AI video generation. Install twat-genai and configure a video provider."
+        msg = "Video generation requires the genai extra. Install 'twat-video[genai]' and configure a video provider."
         raise RuntimeError(msg) from exc
     generator = getattr(twat_genai, "generate_video", None)
     if generator is None:

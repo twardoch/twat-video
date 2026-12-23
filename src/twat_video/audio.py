@@ -4,7 +4,7 @@
 from collections.abc import Sequence
 from pathlib import Path
 
-from twat_video.ffmpeg import CommandResult, check_outputs, media_info, render
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, check_outputs, media_info, render
 from twat_video.transform import default_output
 
 
@@ -17,7 +17,7 @@ def mux_args(
 ) -> list[str]:
     """Picture from the first file, sound from the second."""
     args = ["-i", str(video_path), "-i", str(audio_path), "-map", "0:v:0", "-map", "1:a:0"]
-    args += ["-vf", video_filter] if video_filter else ["-c:v", "copy"]
+    args += ["-vf", f"{video_filter},{EVEN_SIZE}", "-crf", "18"] if video_filter else ["-c:v", "copy"]
     args += ["-c:a", "aac", "-b:a", "192k"]
     return [*args, "-shortest"] if shortest else args
 

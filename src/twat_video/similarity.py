@@ -2,13 +2,14 @@
 # this_file: src/twat_video/similarity.py
 
 import subprocess
+import warnings
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from twat_video.ffmpeg import media_info
+from twat_video.ffmpeg import file_arg, media_info
 
-VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}
+VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".flv", ".wmv"}
 _SIZE = (128, 128)
 
 
@@ -26,7 +27,7 @@ def middle_frame(path: Path) -> Any:
     np = _numpy()
     command = [
         "ffmpeg", "-v", "error", "-nostdin", "-ss", f"{media_info(path).duration / 2:.3f}",
-        "-i", str(path), "-map", "0:v:0", "-frames:v", "1",
+        "-i", file_arg(path), "-map", "0:v:0", "-frames:v", "1",
         "-vf", f"scale={_SIZE[0]}:{_SIZE[1]}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
     ]  # fmt: skip
     done = subprocess.run(command, capture_output=True, check=False)  # noqa: S603
@@ -57,12 +58,21 @@ def rename_plan(sources: list[Path], references: list[Path], matches: list[int])
     return plan
 
 
-def _videos(folder: str | Path) -> list[Path]:
-    found = sorted(p for p in Path(folder).iterdir() if p.suffix.lower() in VIDEO_SUFFIXES)
-    if not found:
-        msg = f"no video files in {folder}"
+def _videos(folder: str | Path) -> tuple[list[Path], list[Any]]:
+    paths, frames = [], []
+    for path in sorted(Path(folder).iterdir()):
+        if path.suffix.lower() not in VIDEO_SUFFIXES or not path.is_file():
+            continue
+        try:
+            frames.append(middle_frame(path))
+        except RuntimeError as exc:
+            warnings.warn(f"Skipping unreadable video {path}: {exc}", RuntimeWarning, stacklevel=2)
+            continue
+        paths.append(path)
+    if not paths:
+        msg = f"no readable video files in {folder}"
         raise ValueError(msg)
-    return found
+    return paths, frames
 
 
 def match(input_dir: str | Path, reference_dir: str | Path, *, dry_run: bool = False) -> str:
@@ -70,8 +80,9 @@ def match(input_dir: str | Path, reference_dir: str | Path, *, dry_run: bool = F
 
     Existing files are never replaced.
     """
-    sources, references = _videos(input_dir), _videos(reference_dir)
-    matches = closest([middle_frame(p) for p in sources], [middle_frame(p) for p in references])
+    sources, frames = _videos(input_dir)
+    references, reference_frames = _videos(reference_dir)
+    matches = closest(frames, reference_frames)
     lines = []
     for old, new in rename_plan(sources, references, matches):
         if old == new:

@@ -52,3 +52,82 @@ def test_parse_media_info_when_rotated_then_swaps_size() -> None:
     )  # fmt: skip
     assert (info.width, info.height, info.has_audio) == (1080, 1920, False)
     assert info.fps == pytest.approx(29.97, abs=0.01)
+
+
+@pytest.mark.parametrize("kind", ["hardlink", "case"])
+def test_overwrite_when_alias_then_preserves_input(tmp_path: Path, clips: dict, kind: str) -> None:
+    source = tmp_path / "own.mp4"
+    original = clips["sound"].read_bytes()
+    source.write_bytes(original)
+    alias = tmp_path / "OWN.mp4" if kind == "case" else tmp_path / "alias.mp4"
+    if kind == "hardlink":
+        alias.hardlink_to(source)
+    elif not alias.exists():
+        pytest.skip("case-sensitive filesystem")
+    with pytest.raises(ValueError, match="also an input"):
+        negate(source, alias, overwrite=True)
+    assert source.read_bytes() == original
+
+
+def test_overwrite_when_alias_of_second_input_then_refused(tmp_path: Path) -> None:
+    audio = tmp_path / "track.wav"
+    audio.touch()
+    target = tmp_path / "output.mp4"
+    target.hardlink_to(audio)
+    with pytest.raises(ValueError, match="also an input"):
+        check_outputs([target], ["missing.mp4", audio], overwrite=True)
+
+
+def test_overwrite_when_encoder_fails_then_old_file_survives(tmp_path: Path, clips: dict) -> None:
+    from twat_video import encode_video
+
+    target = tmp_path / "old.mp4"
+    target.write_bytes(b"old")
+    with pytest.raises(RuntimeError):
+        encode_video(clips["sound"], target, codec="h264", speed="invalid", overwrite=True)
+    assert target.read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_predub_when_parent_missing_then_created_only_on_render(tmp_path: Path, clips: dict) -> None:
+    from twat_video import predub
+
+    target = tmp_path / "new" / "sub" / "out.mp4"
+    predub(clips["sound"], clips["tone"], target, dry_run=True)
+    assert not target.parent.exists()
+    predub(clips["sound"], clips["tone"], target)
+    assert target.stat().st_size
+
+
+@pytest.mark.parametrize("name", ["12:30.mp4", "-dash.mp4", "odd ' [%d].mp4"])
+def test_render_when_special_name_then_probes_and_writes(
+    tmp_path: Path, clips: dict, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    from twat_video.ffmpeg import media_info
+
+    monkeypatch.chdir(tmp_path)
+    source = Path(name)
+    source.write_bytes(clips["silent"].read_bytes())
+    result = negate(name)
+    assert media_info(result.outputs[0]).frames == media_info(name).frames == 25
+
+
+def test_still_when_no_frame_written_then_keeps_old_output(tmp_path: Path, clips: dict) -> None:
+    from twat_video import extract_frame
+
+    target = tmp_path / "frame.png"
+    target.write_bytes(b"old")
+    with pytest.raises(RuntimeError):
+        extract_frame(clips["sound"], target, frame=999, overwrite=True)
+    assert target.read_bytes() == b"old"
+
+
+def test_images_to_video_when_output_aliases_image_then_refused(tmp_path: Path, clips: dict) -> None:
+    from twat_video import extract_frame, images_to_video
+
+    source = tmp_path / "in.png"
+    extract_frame(clips["silent"], source)
+    target = tmp_path / "alias.mp4"
+    target.hardlink_to(source)
+    with pytest.raises(ValueError, match="also an input"):
+        images_to_video(tmp_path, target, overwrite=True)

@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from twat_video.ffmpeg import CommandResult, check_outputs, media_info
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, atomic_output, check_outputs, file_arg, media_info
 from twat_video.transform import default_output
 
 
@@ -54,8 +54,8 @@ def framedrop(
     input_path: str | Path,
     output_path: str | Path | None = None,
     *,
-    window: int = 3,
-    keep: int = 1,
+    window: int = 6,
+    keep: int = 3,
     keep_duration: bool = False,
     overwrite: bool = False,
     dry_run: bool = False,
@@ -75,20 +75,20 @@ def framedrop(
     rate = info.fps * keep / window if keep_duration else info.fps
     size = f"{info.width}x{info.height}"
     decode = [
-        "ffmpeg", "-hide_banner", "-v", "error", "-nostdin", "-i", str(input_path),
+        "ffmpeg", "-hide_banner", "-v", "error", "-nostdin", "-i", file_arg(input_path),
         "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
     ]  # fmt: skip
     encode = [
-        "ffmpeg", "-hide_banner", "-v", "error", "-y" if overwrite else "-n",
+        "ffmpeg", "-hide_banner", "-v", "error", "-y" if overwrite or not dry_run else "-n",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", size, "-r", f"{rate:.8g}", "-i", "-",
-        "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-crf", "18",
-        "-pix_fmt", "yuv420p", str(output),
+        "-vf", EVEN_SIZE, "-c:v", "libx264", "-crf", "18",
+        "-pix_fmt", "yuv420p", file_arg(output),
     ]  # fmt: skip
     if dry_run:
         return CommandResult(encode, 0, "", "", (output,), dry_run=True)
     shape = (info.height, info.width, 3)
-    existed = output.exists()
-    try:
+    with atomic_output(output, overwrite=overwrite) as temp:
+        encode[-1] = file_arg(temp)
         with (
             subprocess.Popen(decode, stdout=subprocess.PIPE) as source,  # noqa: S603
             subprocess.Popen(encode, stdin=subprocess.PIPE) as sink,  # noqa: S603
@@ -101,8 +101,4 @@ def framedrop(
         if source.returncode or sink.returncode:
             msg = f"ffmpeg failed while dropping frames of {input_path}"
             raise RuntimeError(msg)
-    except BaseException:
-        if not existed:
-            output.unlink(missing_ok=True)
-        raise
     return CommandResult(encode, 0, "", "", (output,))

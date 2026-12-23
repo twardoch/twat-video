@@ -106,3 +106,19 @@ def test_missing_extra_when_used_then_error_names_it(tmp_path: Path, call: str, 
     )
     result = _run(code=code)
     assert f"twat-video[{extra}]" in result.stderr, result.stderr
+
+
+def test_genai_when_missing_then_names_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "twat_genai", None)
+    with pytest.raises(RuntimeError, match=r"twat-video\[genai\]"):
+        twat_video.generate_video("offline")
+
+
+def test_negate_when_dash_filename_then_default_output(
+    tmp_path: Path, clips: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("-dash.mp4").write_bytes(clips["silent"].read_bytes())
+    result = _run("negate", "./-dash.mp4")
+    assert result.returncode == 0, result.stderr
+    assert Path("-dash_neg.mp4").stat().st_size

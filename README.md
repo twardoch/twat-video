@@ -30,6 +30,11 @@ twat-video-reverse clip.mp4          # every verb also has its own script
 
 Every verb accepts `--help`. FFmpeg verbs accept `--dry-run`, which prints the command instead of running it. **Existing files are never replaced** unless you pass `--overwrite`.
 
+Use `./-dash.mp4` for a filename starting with a dash so Fire treats it as a path.
+Renders create missing folders and replace an existing file only after the new file succeeds.
+Input aliases are rejected even with `--overwrite`. To repair subtitles in place, use
+`twat-video fix-srt film.srt film.srt --overwrite`.
+
 | Verb | What it does |
 |---|---|
 | `crop-scale` | Scale and/or crop: pixels, percentages, ratios, side paddings |
@@ -38,13 +43,13 @@ Every verb accepts `--help`. FFmpeg verbs accept `--dry-run`, which prints the c
 | `negate` | Invert colours |
 | `fps` | Change frame rate; `--retime` keeps every frame and changes speed |
 | `split` | Extract one segment (`--start`, `--duration`) without re-encoding |
-| `split-parts` | Frame-exact pieces by `--parts`, `--seconds` or `--frames` |
-| `shorten` | Keep the first N frames |
-| `reverse` | Play backwards; `--chunk` for long videos |
-| `in-out` | Fades and speed ramps |
-| `framedrop` | Keep the sharpest frames of each window |
+| `split-parts` | Re-encode frame-exact pieces by `--parts`, `--seconds` or `--frames` beside the source as `<stem>_01.ext`, `<stem>_02.ext`, etc. |
+| `shorten` | Re-encode the first N displayed frames and verify their count |
+| `reverse` | Play backwards in 10-second chunks by default, including audio unless `--no-audio` |
+| `in-out` | Fades and 30-frame speed ramps. Audio keeps its original timing and can drift. Use `--mute` to omit it |
+| `framedrop` | Keep the sharpest three frames of every six by default |
 | `concat` | Glue clips; `--window` finds the smoothest joint |
-| `merge-by-gap` | Merge clips or a folder with held frames and solid gaps |
+| `merge-by-gap` | Add a gap at each end of every clip, giving two gaps at each join |
 | `dub` | Replace the audio |
 | `dub-folder` | Dub every file named after a source file |
 | `predub` | Retime the video to the new audio, then dub |
@@ -56,8 +61,8 @@ Every verb accepts `--help`. FFmpeg verbs accept `--dry-run`, which prints the c
 | `first-last` | Save the first and last frames |
 | `sample-frames` | Save N evenly spaced frames |
 | `apng` | Looping 1, 2 or 4-bit APNG |
-| `encode` | h265, h264 or av1 by CRF or target size (MiB) |
-| `extract-subtitles` | Text subtitle tracks to SRT, `--lang en,fr` |
+| `encode` | h265, h264 or av1 by CRF or target size (MiB). Target size excludes `--audio copy` |
+| `extract-subtitles` | Text subtitle tracks to SRT, e.g. `--lang en,fr` or `--lang english` |
 | `fix-srt` | Repair overlapping or too-short cues |
 | `match` | Rename videos after their visually closest reference |
 | `probe` | ffprobe metadata as JSON |

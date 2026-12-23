@@ -6,11 +6,21 @@ that runs processes and guards output files.
 # this_file: src/twat_video/ffmpeg.py
 
 import json
+import os
 import subprocess
-from collections.abc import Sequence
-from dataclasses import dataclass
+import tempfile
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+
+EVEN_SIZE = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
+
+
+def file_arg(path: str | Path) -> str:
+    """Keep local paths such as -clip.mp4 and 12:30.mp4 literal."""
+    return str(path) if Path(path).is_absolute() else f"file:{path}"
 
 
 @dataclass(frozen=True)
@@ -63,12 +73,30 @@ def check_outputs(
     """Refuse outputs that exist (unless `overwrite`) or that would clobber an input."""
     sources = {Path(item).resolve() for item in inputs}
     for output in map(Path, outputs):
-        if output.resolve() in sources:
+        if output.resolve() in sources or (
+            output.exists() and any(source.exists() and os.path.samefile(output, source) for source in sources)
+        ):
             msg = f"output is also an input: {output}"
             raise ValueError(msg)
         if not overwrite and (output.exists() or output.is_symlink()):
             msg = f"output already exists (use --overwrite): {output}"
             raise FileExistsError(msg)
+
+
+@contextmanager
+def atomic_output(target: Path, *, overwrite: bool) -> Iterator[Path]:
+    """Publish a finished sibling file, without clobbering a concurrent writer."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, suffix=target.suffix, delete=False) as handle:
+        temp = Path(handle.name)
+    try:
+        yield temp
+        if overwrite:
+            temp.replace(target)
+        else:
+            target.hardlink_to(temp)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def run_ffmpeg(args: Sequence[str], *, overwrite: bool = False, dry_run: bool = False) -> CommandResult:
@@ -82,19 +110,25 @@ def render(
     output: str | Path,
     *,
     inputs: Sequence[str | Path] = (),
+    expected_frames: int | None = None,
     overwrite: bool = False,
     dry_run: bool = False,
 ) -> CommandResult:
     """Run ffmpeg `args` writing one output file, guarding existing files."""
     target = Path(output)
     check_outputs([target], inputs, overwrite=overwrite)
-    existed = target.exists()
-    try:
-        result = run_ffmpeg([*args, str(target)], overwrite=overwrite, dry_run=dry_run)
-    except RuntimeError:
-        if not existed:
-            target.unlink(missing_ok=True)  # a partial file would block the rerun
-        raise
+    args = [file_arg(arg) if i and args[i - 1] == "-i" else arg for i, arg in enumerate(args)]
+    if dry_run:
+        result = run_ffmpeg([*args, file_arg(target)], overwrite=overwrite, dry_run=True)
+    else:
+        with atomic_output(target, overwrite=overwrite) as temp:
+            result = run_ffmpeg([*args, file_arg(temp)], overwrite=True)
+            if not temp.stat().st_size:
+                msg = f"no output written to {target}"
+                raise RuntimeError(msg)
+            if expected_frames is not None and (written := count_frames(temp)) != expected_frames:
+                msg = f"output has {written} frames, expected {expected_frames}: {target}"
+                raise RuntimeError(msg)
     return CommandResult(result.command, result.returncode, result.stdout, result.stderr, (target,), dry_run)
 
 
@@ -109,7 +143,7 @@ def ffprobe_json(path: str | Path, *, dry_run: bool = False) -> dict[str, Any] |
         "-show_streams",
         "-of",
         "json",
-        str(path),
+        file_arg(path),
     ]
     result = run_command(command, dry_run=dry_run)
     if dry_run:
@@ -119,6 +153,16 @@ def ffprobe_json(path: str | Path, *, dry_run: bool = False) -> dict[str, Any] |
         msg = "ffprobe did not return a JSON object"
         raise RuntimeError(msg)  # noqa: TRY004  # a command failure, not a caller type error
     return data
+
+
+def count_frames(path: str | Path) -> int:
+    """Count decoded video frames, independent of audio and container metadata."""
+    result = run_command([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames",
+        "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", file_arg(path),
+    ])  # fmt: skip
+    count = result.stdout.strip()
+    return 0 if count in {"", "N/A"} else int(count)
 
 
 def _rate(value: str) -> float:
@@ -131,9 +175,12 @@ def parse_media_info(data: dict[str, Any]) -> MediaInfo:
     streams = data.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"), None)
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
-    # The video stream's own length: audio often runs a little past the last frame.
-    duration = float((video or {}).get("duration") or data.get("format", {}).get("duration") or 0)
     rate = _rate(video.get("avg_frame_rate", "0/1")) if video else 0.0
+    declared = (video or {}).get("nb_frames")
+    frames = int(declared) if declared and declared != "N/A" else 0
+    duration = float((video or {}).get("duration") or data.get("format", {}).get("duration") or 0)
+    if video and frames and rate and not video.get("duration"):
+        duration = frames / rate
     width = int(video["width"]) if video else 0
     height = int(video["height"]) if video else 0
     rotation = sum(int(side.get("rotation", 0)) for side in (video or {}).get("side_data_list", []))
@@ -144,7 +191,7 @@ def parse_media_info(data: dict[str, Any]) -> MediaInfo:
         height=height,
         duration=duration,
         fps=rate,
-        frames=int((video or {}).get("nb_frames") or round(duration * rate)),
+        frames=frames,
         has_video=video is not None,
         has_audio=audio is not None,
         audio_duration=float((audio or {}).get("duration") or data.get("format", {}).get("duration") or 0),
@@ -159,4 +206,8 @@ def media_info(path: str | Path) -> MediaInfo:
         raise FileNotFoundError(msg)
     data = ffprobe_json(path)
     assert isinstance(data, dict)  # noqa: S101  # not a dry run
-    return parse_media_info(data)
+    info = parse_media_info(data)
+    if info.has_video and not info.frames:
+        frames = count_frames(path)
+        return replace(info, frames=frames, duration=frames / info.fps if info.fps else info.duration)
+    return info

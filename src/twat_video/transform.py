@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-from twat_video.ffmpeg import CommandResult, media_info, render
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, media_info, render
 
 Measure = str | int
 
@@ -149,14 +149,14 @@ def crop_scale_filter(
     current = frame
     if scale is not None and not post_scale:
         current = resolve_scale(scale, frame, frame)
-        filters.append(f"scale={current[0]}:{current[1]}")
+        filters.append(f"scale={current[0]}:{current[1]}:flags=lanczos")
     if cropping:
         rect = resolve_crop(current, crop, **sides)
         filters.append(f"crop={rect.width}:{rect.height}:{rect.x}:{rect.y}")
         current = rect.width, rect.height
     if scale is not None and post_scale:
         width, height = resolve_scale(scale, current, frame)
-        filters.append(f"scale={width}:{height}")
+        filters.append(f"scale={width}:{height}:flags=lanczos")
     return ",".join(filters)
 
 
@@ -184,7 +184,7 @@ def crop_scale(
     fixed = scale is not None and re.fullmatch(r"\d+x\d+", str(scale))
     if fixed and crop is None and all(side is None for side in sides):
         width, height = (int(part) for part in str(scale).split("x"))
-        chain = f"scale={_even(width, 'scale width')}:{_even(height, 'scale height')}"
+        chain = f"scale={_even(width, 'scale width')}:{_even(height, 'scale height')}:flags=lanczos"
     else:
         info = media_info(input_path)
         chain = crop_scale_filter(
@@ -222,6 +222,15 @@ def half(
     return render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run)
 
 
+def color_hex(value: str | int) -> str:
+    """Parse six hex digits with an optional #, allowing Fire's integer conversion."""
+    digits = f"{value:06d}" if isinstance(value, int) else str(value).removeprefix("#")
+    if not re.fullmatch(r"[0-9a-fA-F]{6}", digits):
+        msg = f"color must be six hex digits, got {value}"
+        raise ValueError(msg)
+    return digits
+
+
 def mask_half(
     input_path: str | Path,
     output_path: str | Path | None = None,
@@ -237,11 +246,7 @@ def mask_half(
     if side not in {"L", "R"}:
         msg = f"half must be L or R, got {half}"
         raise ValueError(msg)
-    # Fire turns an all-digit colour such as 000000 into the integer 0.
-    hex_color = f"{color:06d}" if isinstance(color, int) else str(color).lstrip("#")
-    if not re.fullmatch(r"[0-9a-fA-F]{6}", hex_color):
-        msg = f"color must be six hex digits, got {color}"
-        raise ValueError(msg)
+    hex_color = color_hex(color)
     if crop:
         x = "iw/2" if side == "L" else "0"
         chain = f"crop=trunc(iw/4)*2:ih:{x}:0"
@@ -251,7 +256,7 @@ def mask_half(
         chain = f"drawbox=x={x}:y=0:w=iw/2:h=ih:color=0x{hex_color}:t=fill"
         suffix = f"_{hex_color}_{side.lower()}"
     output = output_path or default_output(input_path, suffix)
-    args = ["-i", str(input_path), "-vf", chain, "-c:a", "copy"]
+    args = ["-i", str(input_path), "-vf", f"{chain},{EVEN_SIZE}", "-c:a", "copy"]
     return render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run)
 
 
@@ -264,5 +269,5 @@ def negate(
 ) -> CommandResult:
     """Invert the colours of a video."""
     output = output_path or default_output(input_path, "_neg")
-    args = ["-i", str(input_path), "-vf", "negate", "-c:a", "copy"]
+    args = ["-i", str(input_path), "-vf", f"negate,{EVEN_SIZE}", "-c:a", "copy"]
     return render(args, output, inputs=[input_path], overwrite=overwrite, dry_run=dry_run)
