@@ -46,12 +46,12 @@ Input aliases are rejected even with `--overwrite`. To repair subtitles in place
 | `negate` | Invert colours |
 | `fps` | Change frame rate; `--retime` keeps every frame and changes speed |
 | `split` | Extract one segment (`--start`, `--duration`) without re-encoding |
-| `split-parts` | Re-encode frame-exact pieces by `--parts`, `--seconds` or `--frames` beside the source as `<stem>_01.ext`, `<stem>_02.ext`, etc. |
+| `split-parts` | Re-encode frame-exact pieces, with the sound cut at the same frames, by `--parts`, `--seconds` or `--frames` beside the source as `<stem>_01.ext`, `<stem>_02.ext`, etc. |
 | `shorten` | Re-encode the first N displayed frames and verify their count |
 | `reverse` | Reverse the picture in 10-second chunks by default. Reverse the full audio separately unless `--no-audio`. Both tracks keep their own length, so either can end first |
 | `in-out` | Fades and 30-frame speed ramps. Audio keeps its original timing and can drift. Use `--mute` to omit it |
 | `framedrop` | Keep the sharpest three frames of every six by default |
-| `concat` | Glue clips; `--window` finds the smoothest joint |
+| `concat` | Glue clips at the size and frame rate of the first; `--window` finds the smoothest joint |
 | `merge-by-gap` | Add a gap at each end of every clip, giving two gaps at each join. `--title 0.5` shows a card with the filename for half a second after the first gap of each clip. If no installed font has the characters, choose one with `--font`. Hebrew and Arabic names are refused, because their letters would be laid out wrongly |
 | `dub` | Replace the audio |
 | `dub-folder` | Dub every file named after a source file |

@@ -1,9 +1,9 @@
 """Splitting, gluing and merging clips."""
 # this_file: src/twat_video/editing.py
 
-import subprocess
 import tempfile
-from collections.abc import Sequence
+import warnings
+from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from dataclasses import replace
 from itertools import pairwise
@@ -12,13 +12,22 @@ from pathlib import Path
 from twat.common.files import check_output
 
 from twat_video.color import VideoColor, color_info
-from twat_video.ffmpeg import EVEN_SIZE, CommandResult, MediaInfo, count_frames, file_arg, media_info, render
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, MediaInfo, count_frames, media_info, render
 from twat_video.folders import scan_folder
-from twat_video.rates import drops_frames, keep_frames, real_rate
+from twat_video.joints import seamless_trims
+from twat_video.rates import (
+    FINE_TICKS,
+    assumed_rate,
+    count_shown,
+    cut_times,
+    keep_frames,
+    lost_frames,
+    real_rate,
+    require_own_times,
+)
 from twat_video.titles import title_card
 from twat_video.transform import color_hex
 
-_THUMB = 64  # side of the grey thumbnails used to match frames
 _CLIP_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 
 
@@ -66,14 +75,20 @@ def split_parts(
     for target in targets:
         check_output(target, [source], overwrite=overwrite)
     timing = keep_frames(["-fps_mode", "passthrough"], source, source)
+    times = cut_times(source, info.fps) if info.has_audio else []
     results = []
     for (start, end), target in zip(bounds, targets, strict=True):
         video = f"trim=start_frame={start}:end_frame={end},{EVEN_SIZE}"
         args = ["-i", str(source), "-vf", video, "-crf", "18", *timing]
-        # Rebase packets after encoding. FFmpeg 7.0's setpts filter clears the last frame's duration.
-        args += ["-bsf:v", "setts=pts=PTS-STARTPTS:dts=DTS-STARTPTS"]
+        if start or not times:  # sound can start before the first frame
+            # Rebase packets after encoding. FFmpeg 7.0's setpts filter clears the last frame's duration.
+            args += ["-bsf:v", "setts=pts=PTS-STARTPTS:dts=DTS-STARTPTS"]
         if info.has_audio:
             span = f"atrim={start / info.fps:.6f}:{end / info.fps:.6f},asetpts=PTS-STARTPTS"
+            if times:  # and end after the last one
+                begin = f"{times[start] if start else 0:.6f}"
+                until = f":{times[end]:.6f}" if end < info.frames else ""
+                span = f"atrim={begin}{until},asetpts=PTS-{begin}/TB"
             args += ["-af", span, "-b:a", "192k"]
         results.append(render(args, target, inputs=[source], overwrite=overwrite, dry_run=dry_run))
     return results
@@ -89,8 +104,13 @@ def concat_graph(
     color: str = "000000",
     frame_filter: str = "",
     rate: float | None = None,
+    times: Sequence[Sequence[float]] = (),
+    clocks: Sequence[float] = (),
 ) -> tuple[str, bool]:
     """A filter graph joining clips at the first clip's size and frame rate, or at `rate`.
+
+    `times` has the result of `cut_times` for each clip. With `clocks`, the rates FFmpeg assumes for the clips,
+    every frame keeps its own time instead.
 
     `hold` freezes each clip's first and last frame; `gap` adds a solid `color`
     interval around it. `title` lengthens the leading interval and shows the image
@@ -102,31 +122,43 @@ def concat_graph(
     chains, labels = [], ""
     for i, info in enumerate(infos):
         start, end = trims[i] if trims else (0, info.frames)
+        clock = clocks[i] if clocks else fps
+        # Without the fps filter, padding is a whole number of frames at the assumed rate.
+        still, before, after = (
+            max(1, round(length * clock)) / clock if clocks and length else length
+            for length in (hold, gap + title, gap)
+        )
         video = f"[{i}:v:0]"
         if trims:
             video += f"trim=start_frame={start}:end_frame={end},setpts=PTS-STARTPTS,"
         video += (
             f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps:.8g},format=yuv420p"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
+            f"{f'settb=1/{FINE_TICKS}' if clocks else f'fps={fps:.8g}'},format=yuv420p"
         )
         if hold > 0:
-            video += f",tpad=start_mode=clone:start_duration={hold:g}:stop_mode=clone:stop_duration={hold:g}"
+            video += f",tpad=start_mode=clone:start_duration={still:g}:stop_mode=clone:stop_duration={still:g}"
         if gap + title > 0:
-            video += f",tpad=start_mode=add:start_duration={gap + title:g}:stop_mode=add:stop_duration={gap:g}:color=0x{color}"
+            video += (
+                f",tpad=start_mode=add:start_duration={before:g}:stop_mode=add:stop_duration={after:g}:color=0x{color}"
+            )
         if title > 0:
-            span = f"between(n,{round(gap * fps)},{round((gap + title) * fps) - 1})"
+            span = f"between(n,{round(gap * clock)},{round(before * clock) - 1})"
             chains.append(f"{video}[c{i}]")
             video = f"[c{i}][{len(infos) + i}:v]overlay=enable='{span}'"
         chains.append(f"{video}{frame_filter}[v{i}]")
         labels += f"[v{i}]"
         if not audio:
             continue
-        lead = hold + gap + title
-        whole = (end - start) / info.fps + lead + hold + gap
+        begin, until = start / info.fps, end / info.fps
+        if times and times[i]:
+            begin, until = (times[i][start], times[i][end]) if trims else (0, times[i][-1])
+        lead = still + before
+        whole = until - begin + lead + still + after
         if info.has_audio:
             sound = f"[{i}:a:0]"
             if trims:
-                sound += f"atrim={start / info.fps:.6f}:{end / info.fps:.6f},asetpts=PTS-STARTPTS,"
+                sound += f"atrim={begin:.6f}:{until:.6f},asetpts=PTS-STARTPTS,"
             sound += "aresample=48000,aformat=channel_layouts=stereo"
             if lead > 0:
                 sound += f",adelay={round(lead * 1000)}:all=1"
@@ -138,43 +170,6 @@ def concat_graph(
     out = "[v][a]" if audio else "[v]"
     chains.append(f"{labels}concat=n={len(infos)}:v=1:a={int(audio)}{out}")
     return ";".join(chains), audio
-
-
-def best_cut(tail: Sequence[bytes], head: Sequence[bytes]) -> tuple[int, int]:
-    """Indices of the most alike pair: cut before `tail[i]`, resume at `head[j]`."""
-
-    def distance(pair: tuple[int, int]) -> int:
-        return sum((a - b) * (a - b) for a, b in zip(tail[pair[0]], head[pair[1]], strict=True))
-
-    return min(((i, j) for i in range(len(tail)) for j in range(len(head))), key=distance)
-
-
-def thumbnails(path: str | Path) -> list[bytes]:
-    """Every frame of `path` as a small grey image."""
-    command = [
-        "ffmpeg", "-v", "error", "-nostdin", "-i", file_arg(path), "-map", "0:v:0",
-        "-vf", f"scale={_THUMB}:{_THUMB},format=gray", "-f", "rawvideo", "-",
-    ]  # fmt: skip
-    if drops_frames(path, media_info(path).fps):  # number the frames as the trim filter does
-        command[-1:-1] = ["-fps_mode", "passthrough"]
-    done = subprocess.run(command, capture_output=True, check=False)  # noqa: S603
-    if done.returncode:
-        raise RuntimeError(done.stderr.decode(errors="replace").strip())
-    size = _THUMB * _THUMB
-    return [done.stdout[i : i + size] for i in range(0, len(done.stdout), size)]
-
-
-def seamless_trims(inputs: Sequence[str | Path], window: int) -> list[tuple[int, int]]:
-    """Frame ranges that join each clip to the next where they look most alike."""
-    clips = [thumbnails(path) for path in inputs]
-    trims = [(0, len(frames)) for frames in clips]
-    for i in range(len(clips) - 1):
-        start, end = trims[i]
-        tail = clips[i][max(start, end - window) : end]
-        cut, resume = best_cut(tail, clips[i + 1][:window])
-        trims[i] = (start, end - len(tail) + cut)
-        trims[i + 1] = (resume, trims[i + 1][1])
-    return trims
 
 
 def _join(
@@ -195,10 +190,31 @@ def _join(
     infos = [first, *(media_info(path) for path in inputs[1:])]
     if not trims and any(info.has_audio for info in infos):
         infos = [replace(info, frames=count_frames(path)) for path, info in zip(inputs, infos, strict=True)]
+    rates = [real_rate(path, info.fps) for path, info in zip(inputs, infos, strict=True)]
+    clocks: list[float] = []
+    if None in rates:  # no constant rate keeps every frame
+        for path, info, rate in zip(inputs, infos, rates, strict=True):
+            if rate is None:
+                require_own_times(path, info.fps, output)
+            clocks.append(assumed_rate(path) or info.fps)
+    else:
+        for path in inputs[1:]:
+            if lost := lost_frames(path, rates[0] or 0):
+                msg = f"{lost} frames of {path} are left out, because the first clip has only {rates[0]:.5g} a second"
+                warnings.warn(msg, RuntimeWarning, stacklevel=3)
+    exact = trims or clocks
+    times = [cut_times(path, info.fps) for path, info in zip(inputs, infos, strict=True)] if exact else []
     graph, audio = concat_graph(
         infos, trims, hold=hold, gap=gap, title=title, color=color_hex(color), frame_filter=signal.frame_filter,
-        rate=real_rate(inputs[0], first.fps),
+        rate=rates[0], times=times, clocks=clocks,
     )  # fmt: skip
+
+    def accept(temp: Path) -> None:
+        wanted = sum(end - start for start, end in trims) if trims else sum(map(count_shown, inputs))
+        if (kept := count_shown(temp)) < wanted:
+            msg = f"only {kept} of {wanted} frames would be left in {output}"
+            raise RuntimeError(msg)
+
     args = [part for path in inputs for part in ("-i", str(path))]
     names = [f"title{i}.png" for i in range(len(inputs))] if title > 0 else []
     size = (first.width // 2 * 2, first.height // 2 * 2)
@@ -207,7 +223,10 @@ def _join(
             args += ["-i", str(Path(tmp) / name)]
             if not dry_run:
                 title_card(Path(tmp) / name, Path(path).stem, size, color_hex(color), font)
-        return _render_join(args, graph, signal, output, inputs, audio=audio, overwrite=overwrite, dry_run=dry_run)
+        return _render_join(
+            args, graph, signal, output, inputs, audio=audio, accept=accept if clocks else None,
+            overwrite=overwrite, dry_run=dry_run,
+        )  # fmt: skip
 
 
 def _render_join(
@@ -218,14 +237,18 @@ def _render_join(
     inputs: Sequence[str | Path],
     *,
     audio: bool,
+    accept: Callable[[Path], None] | None,
     overwrite: bool,
     dry_run: bool,
 ) -> CommandResult:
+    """Encode the joined clips. `accept` is given only if they keep their own frame times."""
     args = [*signal.hdr, *args, "-filter_complex", graph, "-map", "[v]"]
     args += ["-c:v", "libx264", "-pix_fmt", "yuv420p", *signal.tags, *signal.x264_args()]
+    if accept:
+        args += ["-fps_mode", "vfr", "-enc_time_base:v", f"1/{FINE_TICKS}"]
     if audio:
         args += ["-map", "[a]", "-c:a", "aac"]
-    return render(args, output, inputs=inputs, overwrite=overwrite, dry_run=dry_run)
+    return render(args, output, inputs=inputs, accept=accept, overwrite=overwrite, dry_run=dry_run)
 
 
 def concat(

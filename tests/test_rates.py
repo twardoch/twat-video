@@ -28,7 +28,7 @@ from twat_video import (
     split_parts,
 )
 from twat_video.ffmpeg import media_info, run_command, run_ffmpeg
-from twat_video.rates import _collide, _steady_rate, real_rate
+from twat_video.rates import _lost, _steady_rate, real_rate
 
 FRAMES, HELD = 230, 70  # shown, and left out while the last one stays on screen
 
@@ -235,7 +235,7 @@ def test_reverse_when_rate_is_low_but_regular_then_chunks_keep_times(tmp_path: P
 def test_steady_rate_when_times_are_rounded_then_no_frames_share_a_tick(rate: float) -> None:
     times = [round(n / rate, 3) for n in range(20_000) if not 60 <= n < 130]
     found = _steady_rate(times)
-    assert found == pytest.approx(rate) and not _collide(times, float(found))
+    assert found == pytest.approx(rate) and not _lost(times, float(found))
 
 
 def test_steady_rate_when_frames_are_too_close_then_none() -> None:
@@ -286,7 +286,7 @@ def test_concat_when_clip_has_a_fast_burst_then_keeps_every_frame(tmp_path: Path
 )
 def test_steady_rate_when_middle_gaps_differ_then_uses_a_real_gap(times: list[float]) -> None:
     rate = _steady_rate(times)
-    assert rate is None or not _collide(times, float(rate))
+    assert rate is None or not _lost(times, float(rate))
 
 
 def test_concat_when_frames_come_in_pairs_then_joins(tmp_path: Path) -> None:

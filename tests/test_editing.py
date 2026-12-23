@@ -9,8 +9,9 @@ from pathlib import Path
 import pytest
 
 from twat_video import concat, merge_by_gap, split_parts
-from twat_video.editing import best_cut, split_bounds
+from twat_video.editing import split_bounds
 from twat_video.ffmpeg import media_info
+from twat_video.joints import best_cut
 from twat_video.timing import count_frames
 
 

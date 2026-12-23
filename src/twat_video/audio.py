@@ -1,13 +1,14 @@
 """Audio replacement and retiming; every verb muxes through `mux_args`."""
 # this_file: src/twat_video/audio.py
 
+import warnings
 from collections.abc import Sequence
 from pathlib import Path
 
 from twat.common.files import check_output
 
 from twat_video.ffmpeg import EVEN_SIZE, CommandResult, media_info, render
-from twat_video.rates import drops_frames, keep_frames
+from twat_video.rates import FINE_TICKS, count_shown, keep_frames, lost_frames
 from twat_video.transform import default_output
 
 
@@ -95,9 +96,27 @@ def predub(
     if audio <= 0:
         msg = "audio needs a known duration"
         raise ValueError(msg)
+    uneven = bool(lost_frames(video_path, info.fps))
+    stretch = audio / video
+    retime = f"setpts={stretch:.8g}*PTS"
+    # The time base of the file can be too coarse for frames that move closer together.
     # FFmpeg 9.1 can end the output at a held frame with -shortest. Both tracks have the same length anyway.
-    shortest = not drops_frames(video_path, info.fps)
-    args = mux_args(video_path, audio_path, video_filter=f"setpts={audio / video:.8g}*PTS", shortest=shortest)
+    args = mux_args(
+        video_path, audio_path, video_filter=f"settb=1/{FINE_TICKS},{retime}" if uneven else retime, shortest=not uneven
+    )
     output = output_path or default_output(video_path, "_predub")
-    args = keep_frames(args, video_path, output)
-    return render(args, output, inputs=[video_path, audio_path], overwrite=overwrite, dry_run=dry_run)
+    args = keep_frames(args, video_path, output, stretch=stretch if uneven else 1)
+
+    def accept(temp: Path) -> None:
+        total = count_shown(video_path)
+        lost = total - count_shown(temp)
+        if lost <= 0:
+            return
+        msg = f"{lost} of {total} frames of {video_path} were lost or have the same time as another"
+        if uneven:
+            raise RuntimeError(msg)
+        warnings.warn(msg, RuntimeWarning, stacklevel=2)
+
+    return render(
+        args, output, inputs=[video_path, audio_path], accept=accept, overwrite=overwrite, dry_run=dry_run
+    )  # fmt: skip
