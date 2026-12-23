@@ -289,7 +289,7 @@ def test_steady_rate_when_middle_gaps_differ_then_uses_a_real_gap(times: list[fl
     assert rate is None or not _collide(times, float(rate))
 
 
-def test_concat_when_frames_come_in_pairs_then_joins(tmp_path: Path, clips: dict) -> None:
+def test_concat_when_frames_come_in_pairs_then_joins(tmp_path: Path) -> None:
     pairs = tmp_path / "pairs.mp4"
     run_ffmpeg([
         "-f", "lavfi", "-i", "testsrc2=size=64x64:rate=60", "-vf", "select='lt(mod(n,30),2)'", "-fps_mode", "vfr",
