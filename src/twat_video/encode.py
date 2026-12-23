@@ -260,6 +260,9 @@ def encode_video(
     if auto_crf:
         preset = _with_auto_crf(preset, source, min_ssim=min_ssim, dry_run=dry_run)
     video = keep_frames(video_args(preset, bitrate=bitrate), source, output)
+    if compare and any(":start_time=" in arg for arg in video):
+        msg = f"cannot compare: {output.suffix[1:].upper()} needs the held frames of {source} repeated. Use MP4, MOV or MKV instead"
+        raise ValueError(msg)
     args = [*head, *video, *tail]
 
     accept = _acceptance(source, min_saving=min_saving, compare=compare, audio=audio != "none", max_mse=max_mse)

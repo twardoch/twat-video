@@ -24,8 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which FFmpeg's AAC encoder can hang. Stereo sound keeps 192k.
 - `predub` gives every frame of a clip with a held frame its own time when it speeds the clip up. For other clips
   it says how many frames FFmpeg lost or gave the same time, if that is 1% or more.
-- MXF output of a clip with a held frame or too low a stated rate fails with an explanation. FFmpeg refused it
-  with an unclear error, or dropped the pause and put the sound out of step.
+- FFmpeg 8.0 no longer loses frames of a clip with a held one in M4V, WMV, ASF, F4V, 3GP, OGV, MXF and MPG output.
+  It drops about as many frames after a pause as it repeats during it.
+- MXF and MPG need frames of equal length, so held frames are repeated there, and in OGV. `reverse`, `shorten`, `split-parts` and
+  `predub` count frames and fail with an explanation instead, as does `encode --compare`. So does a clip that no
+  common rate fits, and MPEG-1 in MPG above 60 frames a second, of which FFmpeg dropped the rest without a word.
 
 ## [3.0.2] - 2026-12-23
 

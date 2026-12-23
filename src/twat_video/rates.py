@@ -24,6 +24,14 @@ _OWN_TIMES = {
     **dict.fromkeys((".mp4", ".mov", ".m4v", ".gif", ".nut"), FINE_TICKS),
     **dict.fromkeys((".mkv", ".webm", ".flv", ".wmv"), 1000),
 }
+# Formats that can hold gaps between frames. To fill a gap, others need the frame before it to be repeated: MXF
+# stores no times, MPG only one for each block of data, and raw video none. OGV can put a gap at the wrong place.
+_HOLDS_GAPS = {
+    *_OWN_TIMES,
+    ".avi", ".ts", ".m2ts", ".mts", ".f4v", ".3gp", ".3g2", ".asf", ".ivf", ".ismv", ".wtv",
+}  # fmt: skip
+_MPEG1 = (".mpg", ".mpeg", ".m1v")
+_MPEG1_MAX_RATE = 60  # frames a second. FFmpeg silently drops the rest.
 NOTICEABLE = 0.01  # share of the frames of a steady clip that can go without a warning
 _ROUNDING = 0.002  # seconds between a gap and its value in a format that stores milliseconds
 _COMMON_RATES = tuple(
@@ -74,6 +82,12 @@ def _lost(times: Collection[float], rate: float) -> int:
     return len(times) - len({round((time - first) * rate) for time in times}) if rate > 0 else 0
 
 
+def _has_gap(times: Collection[float]) -> bool:
+    """Whether a frame stays on screen for clearly longer than usual."""
+    gaps = [b - a for a, b in pairwise(sorted(times))]
+    return bool(gaps) and max(gaps) > 1.5 * median_low(gaps)
+
+
 def _steady_rate(times: Collection[float]) -> Fraction | None:
     """The common rate nearest to the usual gap between frames, or a higher one, that keeps them all."""
     gaps = [b - a for a, b in pairwise(sorted(times))]
@@ -103,9 +117,9 @@ def real_rate(path: str | Path, stated: float) -> float | None:
 def _constant_rate(times: Collection[float], rate: float, source: str | Path, output: str | Path) -> Fraction | None:
     """The rate `output` needs, or None if it stores frame times. Fails if it cannot keep every frame at its time."""
     suffix = Path(output).suffix.lower()
-    if suffix == ".mxf":
+    if suffix not in _HOLDS_GAPS:
         msg = (
-            f"MXF needs frames of equal length and a correct frame rate, which {source} does not have. "
+            f"{suffix[1:].upper() or 'This format'} needs frames of equal length and a correct frame rate, which {source} does not have. "
             "Use MP4, MOV or MKV instead"
         )
         raise ValueError(msg)
@@ -146,6 +160,56 @@ def cut_times(path: str | Path, fps: float) -> list[float]:
     return [*times, times[-1] + float(frames[-1].get("duration_time", 1 / fps))]
 
 
+def _shown_from(path: str | Path) -> tuple[float, list[float]]:
+    """When the file starts, and the time of each frame shown.
+
+    MPG files leave out the times of many frames, which then need decoding.
+    """
+    times = _packets(path)[1]
+    data = json.loads(run_command([
+        "ffprobe", "-v", "error", "-select_streams", "V:0", "-show_entries",
+        "format=start_time" + (":frame=best_effort_timestamp_time:frame_side_data=" if None in times else ""),
+        "-of", "json", file_arg(path),
+    ]).stdout)  # fmt: skip
+    if None in times:
+        times = [float(frame.get("best_effort_timestamp_time", "nan")) for frame in data.get("frames", [])]
+        known = all(b > a for a, b in pairwise(times))  # false with a missing time too
+    else:
+        times, known = sorted(time for time in times if time is not None), True
+    return float(data["format"].get("start_time", 0)), times if known else []
+
+
+def _equal_frames(args: list[str], source: str | Path, output: str | Path) -> list[str]:
+    """`args` with a filter that repeats held frames, if there are any. Fails if it cannot keep every frame.
+
+    FFmpeg repeats them itself, but version 8.0 then drops about as many of the frames that follow.
+    """
+    begin, times = _shown_from(source)
+    rate: Fraction | None = Fraction(assumed_rate(source)).limit_denominator(1001)
+    lost = _lost(times, float(rate or 0))
+    if lost:
+        rate = _steady_rate(times)
+    fits = not lost and not _has_gap(times)
+    name = Path(output).suffix[1:].upper() or "This format"
+    if not rate or (not fits and "passthrough" in args):
+        msg = (
+            f"{name} needs frames of equal length and a correct frame rate, which {source} does not have. "
+            "Use MP4, MOV or MKV instead"
+        )
+        raise ValueError(msg)
+    mpeg1 = Path(output).suffix.lower() in _MPEG1 and "libx264" not in args and "libx265" not in args
+    if mpeg1 and rate > _MPEG1_MAX_RATE * (1 + NOTICEABLE):  # the average rate of a clip can be just above 60
+        msg = f"{name} holds at most {_MPEG1_MAX_RATE} frames a second, and {source} has {float(rate):g}. Use MP4, MOV or MKV instead"
+        raise ValueError(msg)
+    if fits:
+        return args
+    chain = args.index("-vf") + 1
+    # Counting from the first frame keeps rounded times away from the middle between two ticks.
+    # Without eof_action, the filter can drop the last frame. With it, that frame can show once more.
+    repeat = f"fps={rate}:start_time={times[0] - begin:.6f}:eof_action=pass"
+    return [*args[:chain], f"{args[chain]},{repeat}", *args[chain + 1 :]]
+
+
 def keep_frames(args: list[str], source: str | Path, output: str | Path, *, stretch: float = 1) -> list[str]:
     """The options of a re-encode, with exact frame times added only if `source` would lose frames without them.
 
@@ -154,15 +218,18 @@ def keep_frames(args: list[str], source: str | Path, output: str | Path, *, stre
     if not Path(source).is_file():
         return args
     try:
+        if Path(output).suffix.lower() not in _HOLDS_GAPS:
+            return _equal_frames(args, source, output)
         rates, times = _frame_times(source)
+        # MPG files leave out times, which looks like gaps until the frames are decoded.
+        if "-fps_mode" not in args and _has_gap(times) and _has_gap(_shown_from(source)[1]):
+            args = [*args, "-fps_mode", "vfr"]  # FFmpeg repeats frames in some of these formats, and 8.0 drops others
         # Frames that fit the average are evenly spaced, so only others need a look at what FFmpeg assumes.
         if not any(_lost(times, rate) for rate in rates):
             return args
         assumed = assumed_rate(source)
         changed = {time * stretch for time in times}
-        # MXF stores no times, so it needs FFmpeg to repeat held frames, which these modes do not.
-        equal = Path(output).suffix.lower() == ".mxf" and "-fps_mode" in args
-        if not equal and not _lost(times, assumed) and not _lost(changed, assumed):
+        if not _lost(times, assumed) and not _lost(changed, assumed):
             return args
     except RuntimeError:
         return args  # unreadable, which the command itself will report

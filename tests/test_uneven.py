@@ -8,11 +8,12 @@ from itertools import pairwise
 from pathlib import Path
 
 import pytest
-from conftest import make_clip
-from test_rates import FILTERS, different, frame_times, make_steps
+from conftest import gray_values, make_clip
+from test_rates import FILTERS, FRAMES, different, frame_times, make_steps
 
 from twat_video import concat, dub, encode_video, grain, merge_by_gap, negate, predub, split_parts
 from twat_video.ffmpeg import CommandResult, count_frames, media_info, run_ffmpeg
+from twat_video.rates import _packets
 
 WILD, TRIPLES = 120, 40  # frames 2 ms apart in threes, a tenth of a second between the threes
 SOUND_RATE = 8000
@@ -59,6 +60,16 @@ def samples(path: Path) -> list[int]:
         "-ac", "1", "-ar", str(SOUND_RATE), "-f", "s16le", "-",
     ])  # fmt: skip
     return np.frombuffer(raw, "<i2").astype(float)
+
+
+def own_values(path: Path) -> dict[float, int]:
+    """When each new picture starts, and its brightness. Repeats of a picture are left out."""
+    found: dict[float, int] = {}
+    last = -100
+    for time, value in zip(frame_times(path), gray_values(path), strict=True):
+        if abs(value - last) > 4:
+            found[time] = last = value
+    return found
 
 
 def own_times(path: Path) -> list[float]:
@@ -148,7 +159,7 @@ def test_merge_by_gap_when_no_common_rate_fits_then_keeps_every_frame_and_sync(
 
 @pytest.mark.parametrize("ext", ["avi", "ts", "mpg", "mxf"])
 @pytest.mark.parametrize("verb", ["negate", "encode", "concat", "merge_by_gap"])
-def test_command_when_format_cannot_hold_the_frames_then_fails_and_says_how_many(
+def test_command_when_format_cannot_hold_the_frames_then_fails_and_says_why(
     tmp_path: Path, uneven: Path, verb: str, ext: str
 ) -> None:
     source, target = uneven / "silent.mp4", tmp_path / f"out.{ext}"
@@ -158,7 +169,10 @@ def test_command_when_format_cannot_hold_the_frames_then_fails_and_says_how_many
         "concat": lambda: concat(target, uneven / "short.mp4", source),
         "merge_by_gap": lambda: merge_by_gap(target, source, hold=0.2, gap=0.2),
     }[verb]
-    with pytest.raises(ValueError, match="MXF needs" if ext == "mxf" else rf"{ext.upper()} would lose \d+ of {WILD} "):
+    with pytest.raises(
+        ValueError,
+        match=f"{ext.upper()} needs" if ext in {"mxf", "mpg"} else rf"{ext.upper()} would lose \d+ of {WILD} ",
+    ):
         run()
     assert not list(tmp_path.iterdir())
 
@@ -220,22 +234,142 @@ def test_predub_when_clip_is_steady_then_command_is_unchanged_and_lost_frames_ar
     assert "-shortest" in result.command and "-enc_time_base:v" not in result.command
 
 
+@pytest.mark.parametrize("ext", ["mxf", "mpg"])
 @pytest.mark.parametrize("name", ["held.mkv", "held.mp4"])
 @pytest.mark.parametrize("verb", FILTERS)
-def test_command_when_output_is_mxf_then_keeps_the_held_frame_or_fails(
-    tmp_path: Path, uneven: Path, verb: str, name: str
+def test_command_when_format_needs_equal_frames_then_repeats_the_held_frame_or_fails(
+    tmp_path: Path, uneven: Path, verb: str, name: str, ext: str
 ) -> None:
-    source, target = tmp_path / name, tmp_path / "out.mxf"
+    source, target = tmp_path / name, tmp_path / f"out.{ext}"
     run_ffmpeg(["-i", str(uneven / name), "-an", "-c", "copy", str(source)])
     try:
         FILTERS[verb](source, target)
     except (ValueError, RuntimeError) as error:
-        # FFmpeg 9.1 refuses H.264 in MXF with more than 128 frames between keyframes, whatever the clip.
-        reasons = ("Use MP4, MOV or MKV instead", "Please reduce encoder GOP size")
-        assert any(reason in str(error) for reason in reasons)
+        # FFmpeg from 8.0 refuses H.264 in MXF with more than 128 frames between keyframes, whatever the clip.
+        gop = ext == "mxf" and "Please reduce encoder GOP size" in str(error)
+        assert gop or "Use MP4, MOV or MKV instead" in str(error)
+        assert gop or verb in {"reverse", "shorten"}
         assert not target.exists()
     else:
-        assert name == "held.mp4" and frame_times(target)[-1] == pytest.approx(11.96, abs=0.05)
+        assert count_frames(target) == 300
+        if verb not in {"grain", "in_out"}:  # which change the brightness
+            assert different(target) == different(source)
+
+
+@pytest.mark.parametrize("ext", ["mxf", "mpg"])
+@pytest.mark.parametrize("held", [0, 2, 40])
+def test_filter_when_format_needs_equal_frames_then_every_frame_is_kept(tmp_path: Path, held: int, ext: str) -> None:
+    source, target = tmp_path / "held.mp4", tmp_path / f"out.{ext}"
+    skip = f"select='not(between(n,40,{39 + held}))'" if held else "null"
+    run_ffmpeg([
+        "-f", "lavfi", "-i", STEPS, "-vf", skip, "-fps_mode", "vfr", "-frames:v", "80",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source),
+    ])  # fmt: skip
+    negate(source, target)
+    assert count_frames(target) == 80 + held
+    assert different(target) == different(source)
+    values = gray_values(target)
+    assert max(abs(value - values[39]) for value in values[39 : 40 + held]) <= 4
+
+
+def make_gap(path: Path, *options: str, rate: str = "25", hold: int = 40, frames: int = 150) -> Path:
+    """A silent clip in which frame 40 stays on screen for `hold` more frames."""
+    run_ffmpeg([
+        "-f", "lavfi", "-i", STEPS.replace("rate=25", f"rate={rate}"), "-vf", f"select='not(between(n,41,{40 + hold}))'",
+        "-fps_mode", "vfr", "-frames:v", str(frames), *(options or ("-c:v", "libx264")), "-pix_fmt", "yuv420p", str(path),
+    ])  # fmt: skip
+    return path
+
+
+def pictures(path: Path) -> list[int]:
+    """The brightness of each picture, without repeats of the one before."""
+    values = gray_values(path)
+    return values[:1] + [b for a, b in pairwise(values) if abs(b - a) > 4]
+
+
+@pytest.mark.parametrize(("ext", "sound"), [("mpg", "mp2"), ("mxf", "pcm_s16le")])
+@pytest.mark.parametrize("rate", ["24000/1001", "30000/1001"])
+def test_filter_when_picture_starts_late_then_every_frame_is_kept(
+    tmp_path: Path, rate: str, ext: str, sound: str
+) -> None:
+    held = make_gap(tmp_path / "held.mkv", rate=rate)
+    for offset in range(480, 522, 3):  # MKV rounds to milliseconds, so some land halfway between two frames
+        late, target = tmp_path / f"late{offset}.mkv", tmp_path / f"out{offset}.{ext}"
+        run_ffmpeg([
+            "-itsoffset", str(offset / 1000), "-i", str(held), "-f", "lavfi", "-i", "sine=d=9:r=48000",
+            "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", sound, str(late),
+        ])  # fmt: skip
+        negate(late, target)
+        assert pictures(target) == pytest.approx([255 - value for value in pictures(held)], abs=6), offset
+
+
+@pytest.mark.parametrize("ext", ["m4v", "f4v", "3gp", "wmv", "asf", "avi", "ts"])
+def test_filter_when_format_holds_gaps_then_every_frame_has_its_time(tmp_path: Path, ext: str) -> None:
+    held, target = make_gap(tmp_path / "held.mp4"), tmp_path / f"out.{ext}"
+    if ext == "3gp" and "h263" in run_ffmpeg(["-h", "muxer=3gp"]).stdout:
+        pytest.skip("this FFmpeg writes H.263, which has few sizes")
+    negate(held, target)
+    assert count_frames(target) == different(target) == 150
+    assert frame_times(target) == pytest.approx(frame_times(held), abs=0.002)
+
+
+def test_filter_when_output_is_ogv_then_repeats_the_held_frame(tmp_path: Path) -> None:
+    if "libtheora" not in run_ffmpeg(["-encoders"]).stdout:
+        pytest.skip("this FFmpeg cannot write Theora")
+    held, target = make_gap(tmp_path / "held.mp4"), tmp_path / "out.ogv"
+    negate(held, target)
+    shown, original = own_values(target), own_values(held)
+    assert len(shown) == 150
+    assert list(shown) == pytest.approx(list(original), abs=0.002)  # where each new picture starts
+
+
+@pytest.mark.parametrize("ext", ["mpg", "vob"])
+@pytest.mark.parametrize("verb", ["shorten", "reverse", "negate"])
+def test_command_when_mpg_leaves_out_times_then_a_steady_clip_works(tmp_path: Path, verb: str, ext: str) -> None:
+    source, target = tmp_path / f"steady.{ext}", tmp_path / f"out.{ext}"
+    make_gap(source, "-c:v", "mpeg2video", "-bf", "2", "-s", "352x288", "-b:v", "300k", hold=0, frames=FRAMES)
+    assert None in _packets(source)[1], "the clip has all its times and tests nothing"
+    FILTERS[verb](source, target)
+    assert count_frames(target) == FRAMES
+    assert different(target) >= different(source) - 1  # at this size, two of the dark steps look the same
+
+
+def test_filter_when_rate_is_too_high_for_mpg_then_fails(tmp_path: Path) -> None:
+    fast = make_gap(tmp_path / "fast.mp4", rate="90", hold=0)
+    with pytest.raises(ValueError, match=r"at most 60 frames a second, and .* has 90"):
+        negate(fast, tmp_path / "out.mpg")
+    negate(fast, tmp_path / "out.vob")  # MPEG-2, which has no such limit
+    assert different(tmp_path / "out.vob") == 150
+    encode_video(fast, tmp_path / "h264.mpg", codec="h264")
+    assert different(tmp_path / "h264.mpg") == 150
+
+
+def test_filter_when_average_rate_is_just_above_60_then_mpg_works(tmp_path: Path) -> None:
+    source, target = tmp_path / "phone.mkv", tmp_path / "out.mpg"
+    run_ffmpeg([
+        "-f", "lavfi", "-i", STEPS, "-vf", "settb=1/90000,setpts='N/60.05/TB'", "-enc_time_base:v", "1/90000",
+        "-fps_mode", "passthrough", "-frames:v", "300", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        str(tmp_path / "phone.mp4"),
+    ])  # fmt: skip
+    run_ffmpeg(["-i", str(tmp_path / "phone.mp4"), "-c", "copy", str(source)])
+    negate(source, target)
+    assert different(target) == 300
+
+
+def test_filter_when_frames_jitter_and_one_is_missing_then_mpg_keeps_the_others(tmp_path: Path) -> None:
+    source, target = tmp_path / "phone.mp4", tmp_path / "out.mpg"
+    jitter = "select='not(eq(n,50))',settb=1/90000,setpts='3600*(PTS*TB*25)+mod(N*617,900)'"
+    run_ffmpeg([
+        "-f", "lavfi", "-i", STEPS, "-vf", jitter, "-enc_time_base:v", "1/90000", "-fps_mode", "passthrough",
+        "-frames:v", "150", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source),
+    ])  # fmt: skip
+    negate(source, target)
+    assert different(target) == 150
+
+
+def test_encode_when_mpg_repeats_frames_then_compare_says_why_it_cannot(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="cannot compare: MPG needs the held frames"):
+        encode_video(make_gap(tmp_path / "held.mp4"), tmp_path / "out.mpg", codec="h264", compare=True)
 
 
 @pytest.fixture(scope="module")
