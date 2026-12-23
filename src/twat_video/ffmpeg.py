@@ -155,7 +155,8 @@ def has_one_frame(path: str | Path) -> bool:
     return listing.count("size=") == 1
 
 
-def _rate(value: str) -> float:
+def parse_rate(value: str) -> float:
+    """`30000/1001` as a number, or 0 if unknown."""
     top, _, bottom = value.partition("/")
     return float(top) / float(bottom or 1) if float(bottom or 1) else 0.0
 
@@ -183,7 +184,7 @@ def parse_media_info(data: dict[str, Any]) -> MediaInfo:
     # Cover art is a video stream too. FFmpeg calls the others `V`.
     video = next((s for s in pictures if not s.get("disposition", {}).get("attached_pic")), next(iter(pictures), None))
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
-    rate = _rate(video.get("avg_frame_rate", "0/1")) if video else 0.0
+    rate = parse_rate(video.get("avg_frame_rate", "0/1")) if video else 0.0
     declared = (video or {}).get("nb_frames")
     frames = int(declared) if declared and declared != "N/A" else 0
     width = int(video["width"]) if video else 0

@@ -1,18 +1,20 @@
 """Keep every frame of a video that states too low a frame rate.
 
-An MKV copied from another file can carry its average rate, which a held frame lowers. FFmpeg
-fits frames to the stated rate, so those that share one of its ticks get lost or get equal times.
+An MKV copied from another file can carry its average rate, which a held frame lowers. For a clip with a
+burst of fast frames, FFmpeg can assume its average or its nominal rate. It fits frames to the assumed
+rate, so those that share one of its ticks get lost or get equal times.
 """
 # this_file: src/twat_video/rates.py
 
 import json
+import re
 from collections.abc import Collection
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 from statistics import mean, median
 
-from twat_video.ffmpeg import file_arg, run_command
+from twat_video.ffmpeg import file_arg, parse_rate, run_command, run_ffmpeg
 
 # Formats that store each frame's own time. Others need a time base that is a real frame rate:
 # MPEG-2 refuses 1/1000 and AVI fills the gaps with empty frames.
@@ -21,22 +23,28 @@ _COMMON_RATES = tuple(
     Fraction(rate)
     for rate in (
         "10", "12", "15", "24000/1001", "24", "25", "30000/1001", "30", "48", "50",
-        "60000/1001", "60", "90", "100", "120000/1001", "120",
+        "60000/1001", "60", "90", "100", "120000/1001", "120", "240",
     )
 )  # fmt: skip
 
 
-def _frame_times(path: str | Path) -> tuple[Fraction, set[float]]:
-    """The rate FFmpeg assumes for the video and the times of the frames shown, without decoding."""
+def _frame_times(path: str | Path) -> tuple[list[float], set[float]]:
+    """The rates in the header and the times of the frames shown, without decoding."""
     data = json.loads(run_command([
         "ffprobe", "-v", "error", "-select_streams", "V:0", "-show_entries",
-        "stream=r_frame_rate:packet=pts_time,flags", "-of", "json", file_arg(path),
+        "stream=r_frame_rate,avg_frame_rate:packet=pts_time,flags", "-of", "json", file_arg(path),
     ]).stdout)  # fmt: skip
-    streams = data.get("streams", [])
-    top, _, bottom = (streams[0].get("r_frame_rate", "0/1") if streams else "0/1").partition("/")
-    rate = Fraction(int(top), int(bottom)) if int(bottom or 0) else Fraction(0)
+    stream: dict[str, str] = next(iter(data.get("streams", [])), {})
+    rates = [parse_rate(stream.get(key, "0/1")) for key in ("r_frame_rate", "avg_frame_rate")]
     packets = data.get("packets", [])
-    return rate, {float(p["pts_time"]) for p in packets if "pts_time" in p and "D" not in p.get("flags", "")}
+    return rates, {float(p["pts_time"]) for p in packets if "pts_time" in p and "D" not in p.get("flags", "")}
+
+
+def _assumed_rate(path: str | Path) -> float:
+    """The rate FFmpeg fits frames to, which it takes from the header, the average or the coded video."""
+    log = run_ffmpeg(["-i", file_arg(path), "-map", "0:V:0", "-vf", "showinfo", "-frames:v", "1", "-f", "null", "-"])
+    found = re.search(r"frame_rate: (\d+/\d+)", log.stderr)
+    return parse_rate(found[1]) if found else 0.0
 
 
 def _collide(times: Collection[float], rate: float) -> bool:
@@ -74,11 +82,12 @@ def keep_frames(args: list[str], source: str | Path, output: str | Path) -> list
     if not Path(source).is_file():
         return args
     try:
-        rate, times = _frame_times(source)
+        rates, times = _frame_times(source)
+        # Frames that fit the average are evenly spaced, so only others need a look at what FFmpeg assumes.
+        if not any(_collide(times, rate) for rate in rates) or not _collide(times, _assumed_rate(source)):
+            return args
     except RuntimeError:
         return args  # unreadable, which the command itself will report
-    if not _collide(times, float(rate)):
-        return args
     base = "demux"
     if Path(output).suffix.lower() not in _OWN_TIMES:
         steady = _steady_rate(times)

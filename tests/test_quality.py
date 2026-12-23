@@ -9,7 +9,7 @@ import pytest
 
 from twat_video import analyze_grain, encode_video, grain
 from twat_video.encode import PRESETS, video_args
-from twat_video.ffmpeg import ffprobe_json, media_info, parse_media_info, run_ffmpeg
+from twat_video.ffmpeg import ffprobe_json, media_info, parse_media_info, run_command, run_ffmpeg
 from twat_video.integrity import same_length, sound_levels
 from twat_video.quality import choose_crf, compare_videos
 
@@ -370,6 +370,99 @@ def test_check_intact_when_cut_clip_is_truncated_then_hidden_packets_do_not_make
         pytest.raises(RuntimeError, match="declares"),
     ):
         check_intact(source)
+
+
+def _cut_film(folder: Path, *, held: bool, tracks: str) -> Path:
+    """Copy 35 s, from inside a group of pictures, of a film with the tracks v(ideo), a(udio) and s(ubtitles)."""
+    words, film, cut = folder / "a.srt", folder / "film.mp4", folder / "cut.mp4"
+    words.write_text("".join(f"{i + 1}\n00:00:{8 * i:02},000 --> 00:00:{8 * i + 3:02},000\nHi\n\n" for i in range(7)))
+    gap = ["-vf", "select='not(between(n,60,129))'", "-fps_mode", "vfr"] if held else []
+    run_ffmpeg([
+        "-f", "lavfi", "-i", "testsrc=size=64x64:rate=25:duration=50", "-f", "lavfi", "-i", "sine=duration=50",
+        "-i", str(words), "-map", "0:v", "-map", "1:a", "-map", "2:s", *gap,
+        "-c:v", "libx264", "-g", "250", "-pix_fmt", "yuv420p", "-c:a", "aac", "-c:s", "mov_text", str(film),
+    ])  # fmt: skip
+    maps = [arg for track in tracks for arg in ("-map", f"0:{track}")]
+    run_ffmpeg(["-ss", "3", "-i", str(film), "-t", "35", *maps, "-c", "copy", "-movflags", "+faststart", str(cut)])
+    return cut
+
+
+def _drop_tail(path: Path, seconds: float, track: str = "") -> None:
+    """End the file before the packet, of any track or one, that starts `seconds` before the end."""
+    select = ["-select_streams", track] if track else []
+    listing = run_command([
+        "ffprobe", "-v", "error", *select, "-show_entries", "packet=pts_time,pos", "-of", "csv=p=0", str(path),
+    ]).stdout.split()  # fmt: skip
+    packets = [(float(time), int(pos)) for time, pos in (line.split(",")[:2] for line in listing)]
+    limit = max(time for time, _ in packets) - seconds
+    path.write_bytes(path.read_bytes()[: min(pos for time, pos in packets if time > limit)])
+
+
+@pytest.mark.usefixtures("clips")
+@pytest.mark.parametrize("tracks", ["v", "va", "vas"])
+@pytest.mark.parametrize("held", [False, True])
+@pytest.mark.parametrize("missing", [0, 1.5, 3.5])
+def test_check_intact_when_film_ends_at_a_packet_boundary_then_only_the_whole_one_passes(
+    tmp_path: Path, tracks: str, held: bool, missing: float
+) -> None:
+    from twat_video.ffmpeg import CommandResult
+    from twat_video.integrity import check_intact
+
+    source = _cut_film(tmp_path, held=held, tracks=tracks)
+    if missing:
+        _drop_tail(source, missing, "v:0")
+    # Nothing is damaged, so only what the file declares gives the loss away.
+    with patch("twat_video.integrity.run_ffmpeg", return_value=CommandResult([], 0, "", "")):
+        if not missing:
+            check_intact(source)
+            return
+        with pytest.raises(RuntimeError, match=r"declares|declared"):
+            check_intact(source)
+
+
+@pytest.mark.usefixtures("clips")
+def test_encode_compare_when_tail_is_missing_behind_subtitles_then_publishes_nothing(tmp_path: Path) -> None:
+    source = _cut_film(tmp_path, held=False, tracks="vas")
+    _drop_tail(source, 3.5)
+    with pytest.raises(RuntimeError, match=r"damaged|declares"):
+        encode_video(source, tmp_path / "out.mp4", codec="h264", speed="ultrafast", crf=18, compare=True)
+    assert not (tmp_path / "out.mp4").exists()
+
+
+def test_check_intact_when_a_held_frame_may_hide_a_loss_then_says_so(tmp_path: Path) -> None:
+    from twat_video.ffmpeg import CommandResult
+    from twat_video.integrity import Spans, Track, check_intact
+
+    def check(video: Track, sound: Track | None = None) -> None:
+        found = Spans((0, 32), (0, 35), (0, 35), 35, video, sound)
+        with (
+            patch("twat_video.integrity.spans", return_value=found),
+            patch("twat_video.integrity.run_ffmpeg", return_value=CommandResult([], 0, "", "")),
+        ):
+            check_intact(tmp_path / "a.mp4")
+
+    check(Track(declared=35, held=3, packets=800, expected=800))
+    with pytest.raises(RuntimeError, match="800 of 850 declared frames"):
+        check(Track(declared=35, held=3, packets=800, expected=850))
+    with pytest.raises(RuntimeError, match="cannot tell"):
+        check(Track(declared=35, held=3, packets=800))
+    with pytest.raises(RuntimeError, match="picture but declares"):
+        check(Track(declared=35, packets=800, expected=800))
+    with pytest.raises(RuntimeError, match="sound but declares"):
+        check(Track(declared=32, packets=800, expected=800), Track(declared=40))
+
+
+@pytest.mark.usefixtures("clips")
+@pytest.mark.parametrize("late", ["0:v", "0:a"])
+def test_check_intact_when_a_track_starts_late_then_passes(tmp_path: Path, late: str) -> None:
+    from conftest import make_clip
+
+    from twat_video.integrity import check_intact
+
+    clip, source = str(make_clip(tmp_path / "clip.mp4", seconds=5)), tmp_path / "a.mp4"
+    other = "1:a" if late == "0:v" else "1:v"
+    run_ffmpeg(["-itsoffset", "2", "-i", clip, "-i", clip, "-map", late, "-map", other, "-c", "copy", str(source)])
+    check_intact(source)
 
 
 @pytest.mark.usefixtures("clips")

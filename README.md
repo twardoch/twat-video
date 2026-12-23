@@ -33,6 +33,7 @@ Every verb accepts `--help`. FFmpeg verbs accept `--dry-run`, which prints the c
 Use full option names such as `--overwrite=false`. The only shortcut is `-h` for help.
 Use `./-dash.mp4` for a filename starting with a dash. Numeric filenames stay literal.
 Some previews need metadata. If the file is missing, `twat-video first-last in.mp4 --dry-run` marks the last frame as unknown.
+Commands that re-encode read the times of all frames even for a preview, because videos with uneven frames need more options.
 Renders create missing folders and replace an existing file only after the new file succeeds.
 Input aliases are rejected even with `--overwrite`. To repair subtitles in place, use
 `twat-video fix-srt film.srt film.srt --overwrite`.

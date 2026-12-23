@@ -7,10 +7,33 @@ from pathlib import Path
 
 from twat.common.files import check_output
 
-from twat_video.ffmpeg import EVEN_SIZE, CommandResult, count_frames, media_info, render
+from twat_video.ffmpeg import EVEN_SIZE, CommandResult, count_frames, media_info, render, run_ffmpeg
 
 _STILL = ["-fps_mode", "passthrough", "-frames:v", "1", "-update", "1", "-q:v", "2"]
 DURATION_SLACK = 0.5  # seconds
+
+
+def _image_head(path: Path) -> bytes:
+    """The part of a file that names its format and, in a PNG, comes before the pixels."""
+    with path.open("rb") as file:
+        return file.read(1 << 20).partition(b"IDAT")[0]
+
+
+def _check_formats(images: list[Path]) -> None:
+    """Raise ValueError if the images differ in format, as FFmpeg reads them all with the decoder of the first."""
+
+    def kind(path: Path) -> str:
+        with path.open("rb") as file:
+            start = file.read(4)
+        known = {b"\x89PNG": "PNG", b"\xff\xd8": "JPEG"}
+        named = path.suffix.lstrip(".").upper()
+        return next((name for magic, name in known.items() if start.startswith(magic)), named)
+
+    kinds = {kind(path): path.name for path in reversed(images)}
+    if len(kinds) > 1:
+        examples = " and ".join(f"{name} is {kind}" for kind, name in reversed(kinds.items()))
+        msg = f"the images must have one format, but {examples}. Convert them or choose some with --pattern"
+        raise ValueError(msg)
 
 
 def _image_list(images: list[Path], work: Path) -> str:
@@ -18,6 +41,10 @@ def _image_list(images: list[Path], work: Path) -> str:
     lines = []
     for i, image in enumerate(images):
         path = image.absolute()
+        if b"acTL" in _image_head(path):  # an animated PNG would add all its frames
+            still = work / f"{i}.png"
+            run_ffmpeg(["-f", "png_pipe", "-i", str(path), "-frames:v", "1", "-update", "1", str(still)])
+            path = still
         if {"\n", "\r"} & set(str(path)):  # the list has one path per line
             path = Path(shutil.copy(path, work / f"{i}{image.suffix}"))
         quoted = str(path).replace("'", r"'\''")
@@ -45,10 +72,11 @@ def images_to_video(
     if not images and not dry_run:
         msg = f"no {pattern} images in {folder}"
         raise FileNotFoundError(msg)
+    _check_formats(images)
     base = folder.resolve() if folder.name == ".." else folder.absolute()
     output = output_path or Path(f"{base}.mp4")
     with tempfile.TemporaryDirectory() as tmp:
-        listing = Path(tmp) / "list.txt"
+        listing = Path("<list of images>" if dry_run else f"{tmp}/list.txt")
         if not dry_run:
             listing.write_text(_image_list(images, Path(tmp)), encoding="utf-8", newline="\n")
         # The input rate replaces the times of the list, so each image lasts exactly one frame.

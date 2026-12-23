@@ -223,6 +223,7 @@ def encode_video(
     rejects a damaged or truncated original.
     `min_saving` discards an output that is not at least that many percent smaller.
     The original is never changed or deleted.
+    Even a dry run reads the times of all frames, without decoding, because they decide the options it prints.
     On the command line the input can be a folder. Run it again to continue.
     There, use `--output` with `--overwrite` to write over an existing video.
     """

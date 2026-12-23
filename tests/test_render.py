@@ -135,6 +135,36 @@ def test_images_to_video_when_one_image_is_broken_then_no_output(tmp_path: Path)
     assert not (tmp_path / "in.mp4").exists()
 
 
+@pytest.mark.usefixtures("clips")
+def test_images_to_video_when_one_png_is_animated_then_uses_its_first_frame(tmp_path: Path) -> None:
+    folder = tmp_path / "in"
+    _write_grays(folder, {"a.png": 40, "c.png": 120})
+    moving = "color=black:size=64x48:rate=5,geq=lum='80+40*N':cb=128:cr=128,format=gray"
+    run_ffmpeg(["-f", "lavfi", "-i", moving, "-frames:v", "4", "-f", "apng", str(folder / "b.png")])
+    video.images_to_video(folder)
+    assert gray_values(tmp_path / "in.mp4") == pytest.approx([40, 80, 120], abs=10)
+
+
+@pytest.mark.usefixtures("clips")
+def test_images_to_video_when_formats_are_mixed_then_names_the_cause(tmp_path: Path) -> None:
+    folder = tmp_path / "in"
+    _write_grays(folder, {"a.png": 40, "b.jpg": 80})
+    for dry_run in (True, False):
+        with pytest.raises(ValueError, match=r"a\.png is PNG and b\.jpg is JPEG"):
+            video.images_to_video(folder, pattern="*", dry_run=dry_run)
+    (folder / "b.jpg").rename(folder / "b.jpeg")
+    _write_grays(tmp_path / "more", {"c.jpg": 120})
+    (tmp_path / "more" / "c.jpg").rename(folder / "c.jpg")
+    video.images_to_video(folder, pattern="*.jp*g")
+    assert media_info(tmp_path / "in.mp4").frames == 2
+
+
+def test_images_to_video_when_dry_run_then_list_is_a_placeholder(tmp_path: Path) -> None:
+    (tmp_path / "a.png").touch()
+    command = video.images_to_video(tmp_path, tmp_path / "out.mp4", dry_run=True).command
+    assert command[command.index("-i") + 1] == "file:<list of images>"
+
+
 def test_images_to_video_when_folder_is_symlink_then_output_beside_link(
     tmp_path: Path, clips: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:

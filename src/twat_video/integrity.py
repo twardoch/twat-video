@@ -3,10 +3,12 @@
 
 import math
 import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-from twat_video.ffmpeg import ffprobe_json, file_arg, run_command, run_ffmpeg
+from twat_video.ffmpeg import ffprobe_json, file_arg, run_command, run_ffmpeg, stream_duration
 
 WINDOW = 0.25  # seconds of sound per level
 _RATE = 48000
@@ -19,6 +21,16 @@ Span = tuple[float, float]
 
 
 @dataclass(frozen=True)
+class Track:
+    """What the header declares about one track, to compare with its packets."""
+
+    declared: float | None = None  # seconds
+    expected: int | None = None  # packets
+    packets: int = 0
+    held: float = 0.0  # seconds from the last hidden packet before the cut to the first one shown
+
+
+@dataclass(frozen=True)
 class Spans:
     """Start and end of the packets in the first video track, the first audio track and the whole file."""
 
@@ -26,7 +38,8 @@ class Spans:
     audio: Span | None
     whole: Span | None
     declared: float | None  # the container's own length
-    held: float = 0.0  # from the last hidden packet before the cut to the first one shown
+    picture: Track | None = None  # only for formats with an index of packets, which is what a cut file can keep
+    sound: Track | None = None
 
 
 def same_length(before: float | None, after: float | None) -> bool:
@@ -47,10 +60,12 @@ def spans(path: str | Path) -> Spans:
     ]).stdout  # fmt: skip
     found: dict[int, Span] = {}
     hidden: list[tuple[int, float]] = []
+    counts: Counter[int] = Counter()
     for line in listing.splitlines():
         fields = dict(part.split("=", 1) for part in line.split("|") if "=" in part)
         try:
             index = int(fields["stream_index"])
+            counts[index] += 1
             # AVI has no presentation times.
             start = float(fields["dts_time"] if fields["pts_time"] == "N/A" else fields["pts_time"])
         except (KeyError, ValueError):
@@ -63,21 +78,57 @@ def spans(path: str | Path) -> Spans:
         first, last = found.get(index, (start, end))
         found[index] = min(first, start), max(last, end)
 
-    def track(kind: str) -> Span | None:
-        for stream in data.get("streams", []):
+    def main_stream(kind: str) -> dict[str, Any] | None:
+        streams: list[dict[str, Any]] = data.get("streams", [])
+        for stream in streams:
             if stream.get("codec_type") == kind and not stream.get("disposition", {}).get("attached_pic"):
-                return found.get(stream["index"])
+                return stream
         return None
 
+    def track(stream: dict[str, Any] | None) -> Track | None:
+        if stream is None or "mp4" not in data["format"].get("format_name", ""):
+            return None
+        index, expected = stream["index"], stream.get("nb_frames")
+        shown = found.get(index, (0.0, 0.0))[0]
+        # FFmpeg 6.1 and 7.0 give a held packet the length of an ordinary one, so measure the gap after it.
+        before = max((start for i, start in hidden if i == index and start < shown), default=shown)
+        return Track(stream_duration(stream, data), int(expected) if expected else None, counts[index], shown - before)
+
+    video, audio = main_stream("video"), main_stream("audio")
     declared = data.get("format", {}).get("duration")
     whole = (min(s for s, _ in found.values()), max(e for _, e in found.values())) if found else None
-    # FFmpeg 6.1 and 7.0 give a held packet the length of an ordinary one, so measure the gap after it.
-    held = 0.0
-    for index, (shown, _) in found.items():
-        before = [start for i, start in hidden if i == index and start < shown]
-        held = max(held, shown - max(before, default=shown))
     total = float(declared) if declared not in {None, "N/A"} else None
-    return Spans(track("video"), track("audio"), whole, total, held)
+    shown = [found.get(stream["index"]) if stream else None for stream in (video, audio)]
+    return Spans(shown[0], shown[1], whole, total, track(video), track(audio))
+
+
+def _missing_part(span: Span | None, declared: float | None, held: float = 0.0) -> str:
+    """How much shorter the packets are than declared, or an empty string."""
+    length = span[1] - span[0] if span else 0.0
+    if not declared or length + held >= declared - _MISSING:
+        return ""
+    return f"holds {length:.1f}s{{}} but declares {declared:.1f}s"
+
+
+def _loss(found: Spans) -> str:
+    """What the end of the file lacks, or an empty string.
+
+    A clip cut inside a held frame declares the rest of that frame, which starts in a hidden packet, so its
+    picture seems too short. Only a complete index of packets tells that from a missing end.
+    """
+    picture, sound = found.picture or Track(), found.sound or Track()
+    if loss := _missing_part(found.audio, sound.declared):
+        return loss.format(" of sound")
+    held = 0.0
+    if loss := _missing_part(found.video, picture.declared):
+        if _missing_part(found.video, picture.declared, picture.held):
+            return loss.format(" of picture")
+        if picture.expected is None:
+            return f"starts inside a held frame, so FFmpeg cannot tell if its end is missing. It {loss.format('')}"
+        if picture.packets < picture.expected:
+            return f"holds {picture.packets} of {picture.expected} declared frames"
+        held = picture.held
+    return _missing_part(found.whole, found.declared, held).format("")
 
 
 def check_intact(path: str | Path) -> None:
@@ -91,12 +142,8 @@ def check_intact(path: str | Path) -> None:
     if problems:
         msg = f"{path} is damaged: {problems[0]}"
         raise RuntimeError(msg)
-    span = spans(path)
-    length = span.whole[1] - span.whole[0] if span.whole else 0
-    # A clip cut inside a held frame declares the rest of that frame, which starts in a hidden packet.
-    # Earlier hidden packets are not declared; counting them would make up for missing data.
-    if span.declared and length + span.held < span.declared - _MISSING:
-        msg = f"{path} holds {length:.1f}s but declares {span.declared:.1f}s"
+    if loss := _loss(spans(path)):
+        msg = f"{path} {loss}"
         raise RuntimeError(msg)
 
 

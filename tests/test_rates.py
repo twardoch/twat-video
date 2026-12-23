@@ -237,3 +237,34 @@ def test_negate_when_file_has_one_frame_or_no_video_then_probe_accepts_it(tmp_pa
     assert "-enc_time_base:v" not in negate(still, dry_run=True).command
     assert "-enc_time_base:v" not in negate(clips["tone"], dry_run=True).command
     shutil.rmtree(tmp_path)
+
+
+@pytest.fixture(scope="module", params=["plain", "coded30"])
+def burst(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, clips: dict) -> tuple[Path, int]:  # noqa: ARG001
+    """A 30 fps clip with a second of 240 or 120 fps in it, for which FFmpeg assumes the average rate or the coded one."""
+    folder = tmp_path_factory.mktemp("burst")
+    rate, tag = (240, []) if request.param == "plain" else (120, ["-bsf:v", "h264_metadata=tick_rate=60"])
+    picture = f"color=black:size=64x64:rate={rate}:duration=6,geq=lum='20+9*mod(N,24)':cb=128:cr=128"
+    select = f"select='between(t,2,3)+not(mod(n,{rate // 30}))'"
+    run_ffmpeg(
+        ["-f", "lavfi", "-i", picture, "-vf", select, "-fps_mode", "vfr", "-c:v", "libx264", str(folder / "a.mp4")]
+    )
+    run_ffmpeg(["-i", str(folder / "a.mp4"), "-c", "copy", *tag, str(folder / "b.mp4")])
+    return folder / "b.mp4", 150 + rate
+
+
+@pytest.mark.parametrize("verb", ["encode", "negate", "half", "shorten"])
+def test_filter_when_clip_has_a_fast_burst_then_keeps_every_frame_and_time(
+    tmp_path: Path, burst: tuple[Path, int], verb: str
+) -> None:
+    source, count = burst
+    target = tmp_path / "out.mp4"
+    FILTERS[verb](source, target) if verb != "shorten" else shorten(source, count, target)
+    assert len(frame_times(source)) == count
+    assert frame_times(target) == pytest.approx(frame_times(source), abs=0.002)
+
+
+def test_concat_when_clip_has_a_fast_burst_then_keeps_every_frame(tmp_path: Path, burst: tuple[Path, int]) -> None:
+    source, _ = burst
+    concat(tmp_path / "out.mp4", source)
+    assert different(tmp_path / "out.mp4") == pytest.approx(different(source), abs=2)

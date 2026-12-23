@@ -10,14 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `encode --compare` no longer rejects a clip that was cut, without re-encoding, inside a frame that
-  stays on screen for a second or more ("holds 16.0s but declares 17.8s").
+  stays on screen for a second or more ("holds 16.0s but declares 17.8s"), if the file lists all its frames.
+- `encode --compare` checks picture and sound of MP4 and MOV originals separately, so a long subtitle can no
+  longer hide a missing end.
 - `images-to-video` works on Windows, where FFmpeg cannot expand `*.png` itself. It also accepts names with
   `%d` or `*` in them, skips hidden files, and fails if an image cannot be read instead of leaving it out.
+  It says so when the images have different formats. A dry run shows `<list of images>` for the temporary list.
 - `encode --codec av1` uses libaom when FFmpeg has no SVT-AV1, as in some Windows builds, and says so
   when it has neither.
 - Commands that re-encode no longer lose frames, or give several the same time, when a video states too low
   a frame rate. An example is an MKV cut or copied without re-encoding in which one frame stays on screen for
-  a while. This covers `encode`, `negate`, `crop-scale`, `half`, `mask-half`, `grain`, `in-out` with fades only,
+  a while, or a clip with a burst of fast frames. This covers `encode`, `negate`, `crop-scale`, `half`, `mask-half`, `grain`, `in-out` with fades only,
   `shorten`, `reverse`, `split-parts` and `predub`. If you converted such files with an earlier version, do it
   again with `--overwrite`. Commands for videos with a steady rate are unchanged.
 - `concat`, `merge-by-gap` and `framedrop` use the real frame rate of a video with a held frame instead of its
