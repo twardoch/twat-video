@@ -265,9 +265,20 @@ def test_encode_when_cover_art_comes_first_then_picks_the_video() -> None:
     assert command[command.index("-map") + 1] == "0:V:0"
 
 
-@pytest.fixture(params=["split", "avi", "variable"])
+def _cut_with_held_frame(source: Path, target: Path, *, start: float, duration: float) -> Path:
+    """Copy a part, without re-encoding, of a video whose frame at 2.4 s stays on screen for 2.8 s."""
+    from twat_video import split_segment
+
+    held = target.parent.parent / "held.mp4"
+    gap = ["-vf", "select='not(between(n,60,129))'", "-fps_mode", "vfr", "-an", "-g", "250"]
+    run_ffmpeg(["-i", str(source), *gap, "-c:v", "libx264", str(held)])
+    split_segment(held, target, start=start, duration=duration)
+    return target
+
+
+@pytest.fixture(params=["split", "held", "avi", "variable"])
 def awkward(request: pytest.FixtureRequest, tmp_path: Path, clips: dict[str, Path]) -> Path:
-    """Hidden packets before time 0, no presentation times, or a gap between frames."""
+    """Hidden packets before time 0, a cut inside a held frame, no presentation times, or a gap between frames."""
     from conftest import make_clip
 
     from twat_video import split_segment
@@ -281,6 +292,8 @@ def awkward(request: pytest.FixtureRequest, tmp_path: Path, clips: dict[str, Pat
     if request.param == "split":
         split_segment(long, folder / "a.mp4", start=4.4, duration=5)
         return folder / "a.mp4"
+    if request.param == "held":
+        return _cut_with_held_frame(long, folder / "a.mp4", start=3, duration=6)
     if request.param == "avi":
         run_ffmpeg(["-i", str(long), "-t", "4", "-c:v", "copy", "-c:a", "pcm_s16le", str(folder / "a.avi")])
         return folder / "a.avi"
@@ -296,6 +309,35 @@ def test_encode_when_timestamps_are_awkward_then_compares_and_resumes(awkward: P
     assert first.returncode == 0 and first.stdout.strip().endswith("a_h265.mp4"), first.stderr
     again = _run("encode", str(awkward.parent), "--speed", "ultrafast")
     assert again.returncode == 0 and "already finished" in again.stderr, again.stderr
+
+
+@pytest.mark.usefixtures("clips")
+@pytest.mark.parametrize("start", [3, 7.6])  # inside the held frame, and long after it
+def test_check_intact_when_cut_clip_is_truncated_then_hidden_packets_do_not_make_up_for_it(
+    tmp_path: Path, start: float
+) -> None:
+    from conftest import make_clip
+
+    from twat_video.ffmpeg import CommandResult
+    from twat_video.integrity import check_intact
+
+    clip = make_clip(tmp_path / "clip.mp4", seconds=20)
+    folder = tmp_path / "in"
+    folder.mkdir()
+    whole = _cut_with_held_frame(clip, folder / "whole.mp4", start=start, duration=12)
+    source = tmp_path / "a.mp4"
+    run_ffmpeg(["-i", str(whole), "-c", "copy", "-movflags", "+faststart", str(source)])
+    check_intact(source)
+    source.write_bytes(source.read_bytes()[: source.stat().st_size * 6 // 10])
+    with pytest.raises(RuntimeError, match=r"damaged|declares"):
+        check_intact(source)
+    # The length alone must show it too, as not every decoder reports missing data.
+    silent = CommandResult([], 0, "", "")
+    with (
+        patch("twat_video.integrity.run_ffmpeg", return_value=silent),
+        pytest.raises(RuntimeError, match="declares"),
+    ):
+        check_intact(source)
 
 
 @pytest.mark.usefixtures("clips")

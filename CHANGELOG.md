@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `encode --compare` no longer rejects a clip that was cut, without re-encoding, inside a frame that
+  stays on screen for a second or more ("holds 16.0s but declares 17.8s").
+
 ## [3.0.1] - 2026-12-23
 
 ### Added

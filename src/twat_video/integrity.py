@@ -26,6 +26,7 @@ class Spans:
     audio: Span | None
     whole: Span | None
     declared: float | None  # the container's own length
+    held: float = 0.0  # from the last hidden packet before the cut to the first one shown
 
 
 def same_length(before: float | None, after: float | None) -> bool:
@@ -45,6 +46,7 @@ def spans(path: str | Path) -> Spans:
         "-of", "compact=p=0", file_arg(path),
     ]).stdout  # fmt: skip
     found: dict[int, Span] = {}
+    hidden: list[tuple[int, float]] = []
     for line in listing.splitlines():
         fields = dict(part.split("=", 1) for part in line.split("|") if "=" in part)
         try:
@@ -54,6 +56,7 @@ def spans(path: str | Path) -> Spans:
         except (KeyError, ValueError):
             continue  # a packet without a time
         if start < 0 or "D" in fields.get("flags", ""):
+            hidden.append((index, start))
             continue
         length = fields.get("duration_time", "N/A")
         end = start + (float(length) if length != "N/A" else 0)
@@ -68,7 +71,13 @@ def spans(path: str | Path) -> Spans:
 
     declared = data.get("format", {}).get("duration")
     whole = (min(s for s, _ in found.values()), max(e for _, e in found.values())) if found else None
-    return Spans(track("video"), track("audio"), whole, float(declared) if declared not in {None, "N/A"} else None)
+    # FFmpeg 6.1 and 7.0 give a held packet the length of an ordinary one, so measure the gap after it.
+    held = 0.0
+    for index, (shown, _) in found.items():
+        before = [start for i, start in hidden if i == index and start < shown]
+        held = max(held, shown - max(before, default=shown))
+    total = float(declared) if declared not in {None, "N/A"} else None
+    return Spans(track("video"), track("audio"), whole, total, held)
 
 
 def check_intact(path: str | Path) -> None:
@@ -84,7 +93,9 @@ def check_intact(path: str | Path) -> None:
         raise RuntimeError(msg)
     span = spans(path)
     length = span.whole[1] - span.whole[0] if span.whole else 0
-    if span.declared and length < span.declared - _MISSING:
+    # A clip cut inside a held frame declares the rest of that frame, which starts in a hidden packet.
+    # Earlier hidden packets are not declared; counting them would make up for missing data.
+    if span.declared and length + span.held < span.declared - _MISSING:
         msg = f"{path} holds {length:.1f}s but declares {span.declared:.1f}s"
         raise RuntimeError(msg)
 
