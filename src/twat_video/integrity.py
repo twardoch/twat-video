@@ -12,6 +12,7 @@ WINDOW = 0.25  # seconds of sound per level
 _RATE = 48000
 _SILENCE = -50.0  # dB; quieter sound counts as silence
 _TOLERANCE = 0.5  # seconds, whatever the length of the video
+_LOW_PASS = ",".join(["lowpass=f=10000"] * 3)  # Hz; codecs drop the highest frequencies
 _MISSING = 1.0  # seconds a file may fall short of its declared length
 
 Span = tuple[float, float]
@@ -33,20 +34,27 @@ def same_length(before: float | None, after: float | None) -> bool:
 
 
 def spans(path: str | Path) -> Spans:
-    """Read every packet, without decoding, to time each track."""
+    """Read every packet, without decoding, to time each track.
+
+    Cut clips and AAC keep packets before time 0 that players decode but never show. They do not count.
+    """
     data = ffprobe_json(path)
     assert isinstance(data, dict)  # noqa: S101  # not a dry run
     listing = run_command([
-        "ffprobe", "-v", "error", "-show_entries", "packet=stream_index,pts_time,duration_time",
+        "ffprobe", "-v", "error", "-show_entries", "packet=stream_index,pts_time,dts_time,duration_time,flags",
         "-of", "compact=p=0", file_arg(path),
     ]).stdout  # fmt: skip
     found: dict[int, Span] = {}
     for line in listing.splitlines():
         fields = dict(part.split("=", 1) for part in line.split("|") if "=" in part)
         try:
-            index, start = int(fields["stream_index"]), float(fields["pts_time"])
+            index = int(fields["stream_index"])
+            # AVI has no presentation times.
+            start = float(fields["dts_time"] if fields["pts_time"] == "N/A" else fields["pts_time"])
         except (KeyError, ValueError):
             continue  # a packet without a time
+        if start < 0 or "D" in fields.get("flags", ""):
+            continue
         length = fields.get("duration_time", "N/A")
         end = start + (float(length) if length != "N/A" else 0)
         first, last = found.get(index, (start, end))
@@ -66,11 +74,13 @@ def spans(path: str | Path) -> Spans:
 def check_intact(path: str | Path) -> None:
     """Raise RuntimeError if decoding reports errors or the file ends well before its declared length."""
     result = run_ffmpeg([
-        "-v", "error", "-i", file_arg(path), "-map", "0:V:0", "-map", "0:a:0?",
+        "-v", "repeat+error", "-i", file_arg(path), "-map", "0:V:0", "-map", "0:a:0?",
         "-fps_mode", "passthrough", "-f", "null", "-",
     ])  # fmt: skip
-    if result.stderr.strip():
-        msg = f"{path} is damaged: {result.stderr.strip().splitlines()[0]}"
+    # AVI timestamps can repeat, which only the discarded output minds.
+    problems = [line for line in result.stderr.splitlines() if line.strip() and "monotonically" not in line]
+    if problems:
+        msg = f"{path} is damaged: {problems[0]}"
         raise RuntimeError(msg)
     span = spans(path)
     length = span.whole[1] - span.whole[0] if span.whole else 0
@@ -79,17 +89,34 @@ def check_intact(path: str | Path) -> None:
         raise RuntimeError(msg)
 
 
-def sound_levels(path: str | Path) -> list[float]:
-    """The decoded level in dB of each quarter second of the first audio track."""
+def picture_times(path: str | Path) -> tuple[int, Span | None]:
+    """Count and time the frames that FFmpeg decodes, which leaves out hidden ones."""
+    result = run_ffmpeg([
+        "-nostats", "-i", file_arg(path), "-map", "0:V:0", "-vf", "showinfo=checksum=0",
+        "-fps_mode", "passthrough", "-f", "null", "-",
+    ])  # fmt: skip
+    frames = re.findall(r" n: *\d+ pts: *\S+ pts_time:(\S+) +duration: *\S+ duration_time:(\S+)", result.stderr)
+    try:
+        return len(frames), (float(frames[0][0]), float(frames[-1][0]) + float(frames[-1][1]))
+    except (IndexError, ValueError):
+        return len(frames), None  # raw video has no times
+
+
+def sound_levels(path: str | Path, *, low_pass: bool = True) -> tuple[float | None, list[float]]:
+    """Start of the first audio track, and its decoded level in dB for each quarter second."""
     size = int(_RATE * WINDOW)
     chain = (
-        f"aresample={_RATE}:async=1,asetnsamples=n={size}:p=0,"
+        f"aresample={_RATE}:async=1,{_LOW_PASS + ',' if low_pass else ''}asetnsamples=n={size}:p=0,"
         "astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level,"
         "ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-"
     )
     result = run_ffmpeg(["-v", "error", "-i", file_arg(path), "-map", "0:a:0", "-af", chain, "-f", "null", "-"])
     levels = [float(value) for value in re.findall(r"RMS_level=(\S+)", result.stdout)]
-    return [max(_SILENCE, level) if math.isfinite(level) else _SILENCE for level in levels]
+    start = re.search(r"pts_time:([-\d.]+)", result.stdout)
+    return (
+        float(start[1]) if start else None,
+        [max(_SILENCE, level) if math.isfinite(level) else _SILENCE for level in levels],
+    )
 
 
 def unfinished_reason(source: Path, output: Path, codec: str, *, audio: bool = True) -> str:

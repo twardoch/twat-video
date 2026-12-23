@@ -78,6 +78,9 @@ def title_card(path: Path, text: str, size: tuple[int, int], color: str, font: s
         msg = "title cards need Pillow: pip install 'twat-video[image]'"
         raise ImportError(msg) from exc
     text = clean_title(text)
+    if any(unicodedata.bidirectional(char) in {"R", "AL"} for char in text):
+        msg = f"title cards cannot lay out right-to-left text such as {text!r}"
+        raise ValueError(msg)
     load = find_font(text, font)
     red, green, blue = bytes.fromhex(color)
     fill = "black" if 0.299 * red + 0.587 * green + 0.114 * blue > 127.5 else "white"  # noqa: PLR2004

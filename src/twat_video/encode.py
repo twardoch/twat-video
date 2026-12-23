@@ -15,6 +15,7 @@ from twat_video.ffmpeg import (
     EVEN_SIZE,
     CommandResult,
     file_arg,
+    has_one_frame,
     media_info,
     render,
     run_ffmpeg,
@@ -87,6 +88,9 @@ def video_args(preset: Preset, *, bitrate: int | None = None) -> list[str]:
         *preset.extra,
         "-pix_fmt",
         "yuv420p",
+        # FFmpeg before 7.1 repeats frames in MP4 to fill gaps.
+        "-fps_mode",
+        "vfr",
     ]
 
 
@@ -210,6 +214,9 @@ def encode_video(
         raise IsADirectoryError(msg)
     output = Path(output_path) if output_path else encode_target(source, codec)
     check_output(output, [source], overwrite=overwrite)
+    if codec == "h265" and source.is_file() and has_one_frame(source):
+        # x265 can give a lone frame no valid time, unless B-frames are off.
+        preset = with_options(preset, extra=(*preset.extra, "-bf", "0"))
     sizing = target_size is not None
     info = None
     if sizing or source.is_file():

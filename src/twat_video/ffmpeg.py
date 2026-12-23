@@ -140,6 +140,15 @@ def count_frames(path: str | Path) -> int:
     return 0 if count in {"", "N/A"} else int(count)
 
 
+def has_one_frame(path: str | Path) -> bool:
+    """Whether the video holds a single frame, without reading the rest of a longer one."""
+    listing = run_command([
+        "ffprobe", "-v", "error", "-select_streams", "V:0", "-read_intervals", "%+#2",
+        "-show_entries", "packet=size", "-of", "compact=p=0", file_arg(path),
+    ]).stdout  # fmt: skip
+    return listing.count("size=") == 1
+
+
 def _rate(value: str) -> float:
     top, _, bottom = value.partition("/")
     return float(top) / float(bottom or 1) if float(bottom or 1) else 0.0

@@ -51,7 +51,7 @@ Input aliases are rejected even with `--overwrite`. To repair subtitles in place
 | `in-out` | Fades and 30-frame speed ramps. Audio keeps its original timing and can drift. Use `--mute` to omit it |
 | `framedrop` | Keep the sharpest three frames of every six by default |
 | `concat` | Glue clips; `--window` finds the smoothest joint |
-| `merge-by-gap` | Add a gap at each end of every clip, giving two gaps at each join. `--title 0.5` shows a card with the filename for half a second after the first gap of each clip. If no installed font has the characters, choose one with `--font` |
+| `merge-by-gap` | Add a gap at each end of every clip, giving two gaps at each join. `--title 0.5` shows a card with the filename for half a second after the first gap of each clip. If no installed font has the characters, choose one with `--font`. Hebrew and Arabic names are refused, because their letters would be laid out wrongly |
 | `dub` | Replace the audio |
 | `dub-folder` | Dub every file named after a source file |
 | `predub` | Retime the video to the new audio, then dub |
@@ -115,7 +115,7 @@ twat-video encode clips/ --recursive                  # run again to continue
 
 - `--auto-crf` encodes eight seconds from the middle at several CRF values. Change the target with `--min-ssim`.
 - `--compare` rejects an output whose size, length, frame count or picture differs from the original,
-  or whose sound differs in start, length or level by the quarter second. Lengths may differ by half a second and
+  or whose sound differs in start, length or level by the quarter second, below 10 kHz. Lengths may differ by half a second and
   levels by 3 dB. The picture may have a mean squared error of 13. Change that limit with `--max-mse`.
   A damaged or truncated original fails too.
 - `--min-saving` is a percentage. An output that saves less is discarded with a note, and the exit status stays 0.
@@ -133,7 +133,7 @@ the first video track and the first audio track, with 8-bit 4:2:0 colour. It doe
 `--compare` does not notice these losses.
 
 In a folder, videos already in the chosen codec, finished outputs and files that look like
-earlier outputs (`trip_h264.mp4` beside `trip.mov`) are skipped with a note. An existing output counts
+earlier outputs (`trip_h264.mp4` beside `trip.mov`) are skipped with a note, and those of another codec are named. An existing output counts
 as finished when it has the right codec, the packets of its picture and sound cover the same length
 as the original, and its last two seconds decode without errors. Damage before that is not
 checked. Anything else in the way is an error. Discarded encodes leave no trace, so the next run tries them again.

@@ -201,8 +201,8 @@ def test_compare_when_original_is_damaged_inside_then_raises(tmp_path: Path) -> 
 def test_sound_levels_when_silent_part_then_floor(tmp_path: Path, clips: dict[str, Path]) -> None:
     target = tmp_path / "a.wav"
     run_ffmpeg(["-i", str(clips["tone"]), "-af", "volume=0:enable='gte(t,1)'", str(target)])
-    levels = sound_levels(target)
-    assert len(levels) == 8 and levels[0] > -30 and levels[-1] == -50
+    start, levels = sound_levels(target)
+    assert start == 0 and len(levels) == 8 and levels[0] > -30 and levels[-1] == -50
 
 
 @pytest.mark.usefixtures("clips")
@@ -224,12 +224,17 @@ def test_choose_crf_when_only_the_middle_is_hard_then_samples_it(tmp_path: Path)
 
 @pytest.mark.usefixtures("clips")
 @pytest.mark.parametrize("name", ["one.mp4", "one.h265"])
-def test_encode_when_one_h265_frame_then_works(tmp_path: Path, name: str) -> None:
+def test_encode_when_one_frame_then_works(tmp_path: Path, name: str) -> None:
     source = tmp_path / name
     picture = "testsrc=size=64x64:rate=25"
     run_ffmpeg(["-f", "lavfi", "-i", picture, "-frames:v", "1", "-c:v", "libx265", str(source)])
     for options in ({"auto_crf": True, "compare": True}, {"target_size": 1}):
         target = encode_video(source, codec="h264", max_mse=100, overwrite=True, **options).outputs[0]
+        assert media_info(target, exact=True).frames == 1
+    command = encode_video(source, tmp_path / "preview.mp4", dry_run=True).command
+    assert command[command.index("-bf") + 1] == "0"  # without this x265 fails, but only now and then
+    for _ in range(3):
+        target = encode_video(source, max_mse=100, speed="ultrafast", compare=True, overwrite=True).outputs[0]
         assert media_info(target, exact=True).frames == 1
 
 
@@ -258,3 +263,79 @@ def test_encode_when_cover_art_comes_first_then_picks_the_video() -> None:
     # FFmpeg writes cover art last, so only the command shows that its order does not matter.
     command = encode_video("a.mp4", dry_run=True).command
     assert command[command.index("-map") + 1] == "0:V:0"
+
+
+@pytest.fixture(params=["split", "avi", "variable"])
+def awkward(request: pytest.FixtureRequest, tmp_path: Path, clips: dict[str, Path]) -> Path:
+    """Hidden packets before time 0, no presentation times, or a gap between frames."""
+    from conftest import make_clip
+
+    from twat_video import split_segment
+
+    del clips
+    long = tmp_path / "long.mp4"
+    clip = make_clip(tmp_path / "clip.mp4", seconds=12)
+    run_ffmpeg(["-i", str(clip), "-c:v", "libx264", "-g", "100", "-c:a", "copy", str(long)])
+    folder = tmp_path / "in"
+    folder.mkdir()
+    if request.param == "split":
+        split_segment(long, folder / "a.mp4", start=4.4, duration=5)
+        return folder / "a.mp4"
+    if request.param == "avi":
+        run_ffmpeg(["-i", str(long), "-t", "4", "-c:v", "copy", "-c:a", "pcm_s16le", str(folder / "a.avi")])
+        return folder / "a.avi"
+    gap = ["-vf", "select='not(between(n,20,45))'", "-fps_mode", "vfr"]
+    run_ffmpeg(["-i", str(long), "-t", "4", *gap, "-c:a", "aac", str(folder / "a.mkv")])
+    return folder / "a.mkv"
+
+
+def test_encode_when_timestamps_are_awkward_then_compares_and_resumes(awkward: Path) -> None:
+    from test_cli import _run
+
+    first = _run("encode", str(awkward.parent), "--compare", "--crf", "18", "--speed", "ultrafast")
+    assert first.returncode == 0 and first.stdout.strip().endswith("a_h265.mp4"), first.stderr
+    again = _run("encode", str(awkward.parent), "--speed", "ultrafast")
+    assert again.returncode == 0 and "already finished" in again.stderr, again.stderr
+
+
+@pytest.mark.usefixtures("clips")
+@pytest.mark.parametrize(
+    ("rate", "sound"),
+    [
+        (8000, "sine=duration=4:sample_rate=8000"),
+        (48000, "anoisesrc=duration=4:sample_rate=48000:color=white:amplitude=0.3:seed=1"),
+        (48000, "anoisesrc=duration=4:sample_rate=48000:color=violet:amplitude=0.5:seed=1"),
+        (44100, "anoisesrc=duration=4:sample_rate=44100:amplitude=0.5:seed=1,highpass=f=15000,highpass=f=15000"),
+    ],
+)
+def test_compare_when_sound_is_low_rate_or_bright_then_only_real_changes_fail(
+    tmp_path: Path, rate: int, sound: str
+) -> None:
+    source = tmp_path / "a.mkv"
+    picture = ["-f", "lavfi", "-i", "testsrc=size=64x64:rate=25:duration=4", "-f", "lavfi", "-i", sound]
+    run_ffmpeg([*picture, "-c:v", "libx264", "-qp", "0", "-c:a", "pcm_s16le", "-ar", str(rate), str(source)])
+    encode_video(source, tmp_path / "good.mp4", codec="h264", crf=10, compare=True)
+    for change, reason in (("volume=0:enable='between(t,1,3)'", "level"), ("asetpts=PTS+0.4/TB", "starts")):
+        bad = tmp_path / f"{reason}.mp4"
+        run_ffmpeg(["-i", str(source), "-c:v", "copy", "-af", change, "-c:a", "aac", str(bad)])
+        with pytest.raises(RuntimeError, match=f"audio {reason}"):
+            compare_videos(source, bad)
+
+
+def test_check_intact_when_only_timestamps_repeat_then_passes(tmp_path: Path) -> None:
+    from twat_video.ffmpeg import CommandResult
+    from twat_video.integrity import Spans, check_intact
+
+    source = tmp_path / "a.avi"
+    note = "Application provided invalid, non monotonically increasing dts to muxer in stream 0: 101 >= 101\n"
+    empty = Spans(None, None, None, None)
+    with (
+        patch("twat_video.integrity.spans", return_value=empty),
+        patch("twat_video.integrity.run_ffmpeg") as run,
+    ):
+        run.return_value = CommandResult([], 0, "", note * 2)
+        check_intact(source)
+        assert "repeat+error" in run.call_args.args[0]  # FFmpeg would shorten the second line
+        run.return_value = CommandResult([], 0, "", note + "Invalid data found\n")
+        with pytest.raises(RuntimeError, match="Invalid data"):
+            check_intact(source)

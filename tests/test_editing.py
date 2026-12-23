@@ -165,3 +165,12 @@ def test_title_when_font_is_named_then_uses_only_that(tmp_path: Path, clips: dic
         merge_by_gap(tmp_path / "n.mp4", foreign, title=0.2, font=str(small))
     with pytest.raises(ValueError, match="cannot open the font"):
         merge_by_gap(tmp_path / "n.mp4", source, title=0.2, font="absent.ttf")
+
+
+@pytest.mark.parametrize("title", ["\u05e9\u05dc\u05d5\u05dd", "film \u0645\u0631"])
+def test_title_when_right_to_left_then_refuses(tmp_path: Path, title: str) -> None:
+    pytest.importorskip("PIL")
+    from twat_video.titles import title_card
+
+    with pytest.raises(ValueError, match="right-to-left"):
+        title_card(tmp_path / "a.png", title, (320, 240), "000000")

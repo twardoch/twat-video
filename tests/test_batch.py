@@ -256,11 +256,16 @@ def test_encode_when_second_argument_is_a_video_then_refuses(tmp_path: Path, cli
     assert _run("encode", str(tmp_path), "--output", str(second), "--overwrite").returncode == 1
 
 
-def test_encode_when_name_looks_like_an_output_then_says_it_is_skipped(tmp_path: Path, clips: dict) -> None:
-    for name in ("trip.mov", "trip_h264.mp4"):
+def test_encode_when_names_look_like_outputs_then_one_note(tmp_path: Path, clips: dict) -> None:
+    for name in ("trip.mov", "trip_h264.mp4", "a.mp4", "b.mp4"):
         shutil.copy(clips["silent"], tmp_path / name)
     result = _run("encode", str(tmp_path), *FAST)
-    assert result.returncode == 0 and "trip_h264.mp4: it looks like" in result.stderr
+    note = "that look like encodes of the video beside them"
+    assert result.returncode == 0
+    assert result.stderr.splitlines() == [f"Skipped 1 {note}: {tmp_path / 'trip_h264.mp4'}"]
+    again = _run("encode", str(tmp_path), *FAST).stderr
+    assert again.count(note) == 1 and f"Skipped 4 {note}: {tmp_path / 'trip_h264.mp4'}\n" in again
+    assert again.count("already finished") == 3
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no folder permission bits")

@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Cover art is no longer taken for the video.
+- `encode` no longer repeats frames of variable-rate videos on FFmpeg 6.1 and 7.0, and a single frame encodes to h265 reliably.
 - SIGTERM stops FFmpeg and removes the temporary file, as Ctrl-C does.
 - `pyproject.toml`: corrected `all` optional-dependency group — entries were mistakenly
   referencing extras group names (`test`, `dev`, etc.) as PyPI package names, causing

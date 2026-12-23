@@ -41,12 +41,17 @@ def encode_folder(folder: Path, show: Show, *, recursive: bool = False, codec: s
         for name in PRESETS
     }  # fmt: skip
     # clip_h265.mp4 is an output only beside clip.*. Alone, it is a video like any other.
-    sources = []
+    sources, earlier = [], []
     for path in found:
         if path.suffix == ".mp4" and (path.parent, path.stem) in own:
-            show(skipped(f"Skipped {path}: it looks like an encode of the video beside it"))
+            earlier.append(path)
         else:
             sources.append(path)
+    if earlier:
+        # Outputs of this codec are noted with their originals below. Others get no second mention.
+        others = [str(path) for path in earlier if not path.stem.endswith(f"_{codec}")]
+        names = f": {', '.join(others)}" if others else ""
+        show(skipped(f"Skipped {len(earlier)} that look like encodes of the video beside them{names}"))
     name = "hevc" if codec == "h265" else codec
 
     probe = functools.cache(media_info)
