@@ -77,3 +77,12 @@ def test_merge_by_gap_when_folder_then_adds_holds_and_gaps(tmp_path: Path, clips
 def test_concat_when_no_inputs_then_raises() -> None:
     with pytest.raises(ValueError, match="at least one"):
         concat("out.mp4")
+
+
+def test_sample_frames_when_header_overstates_duration_then_all_images(tmp_path: Path, clips: dict) -> None:
+    from twat_video import sample_frames, split_segment
+
+    segment = tmp_path / "seg.mp4"
+    split_segment(clips["ramp"], segment, start=0.5, duration=0.6)
+    sample_frames(segment, tmp_path / "stills", count=8)
+    assert len(list((tmp_path / "stills").iterdir())) == 8

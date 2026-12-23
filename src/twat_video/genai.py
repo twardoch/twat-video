@@ -50,7 +50,7 @@ def _makes_video(model: dict[str, Any]) -> bool:
         return not _VIDEO.isdisjoint([operations] if isinstance(operations, str) else operations)
     if kind := model.get("kind"):
         return "video" in kind.lower()
-    tool = model.get("tool", "").lower()
+    tool = str(model.get("tool") or model.get("command") or "").lower()
     return "video" in tool or not ("image" in tool or "audio" in tool)
 
 

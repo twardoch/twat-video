@@ -211,5 +211,24 @@ def test_models_when_labelled_by_kind_or_tool_then_list_only_video_models(api: S
         {"id": "e", "tool": "create-audio"},
         {"id": "f", "tool": "create-image"},
         {"id": "g"},
+        {"id": "h", "command": "text_to_image"},
+        {"id": "i", "command": "image_to_video"},
     ]
-    assert genai.video_models("mixed") == ["b", "c", "d", "g"]
+    assert genai.video_models("mixed") == ["b", "c", "d", "g", "i"]
+
+
+def test_generate_when_backend_only_quotes_then_print_quote_and_fail(
+    api: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    api.generate.return_value = SimpleNamespace(
+        backend="mixed",
+        operation="t2v",
+        files=(),
+        job_id=None,
+        raw={"quote": {"credits": 20}, "request_id": "quote-001", "token": "hidden"},
+    )
+    with pytest.raises(SystemExit) as stop:
+        dispatch("generate", "waves", "--backend=mixed")
+    streams = capsys.readouterr()
+    assert stop.value.code == 1 and not streams.out
+    assert "quote-001" in streams.err and '"credits": 20' in streams.err and "hidden" not in streams.err

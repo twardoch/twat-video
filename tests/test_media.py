@@ -296,7 +296,7 @@ def test_duration_when_mp4_has_stream_length_then_skips_full_decode(tmp_path: Pa
         elif verb == "predub":
             predub(source, clips["tone"], dry_run=True)
         elif verb == "sample-frames":
-            sample_frames(source, dry_run=True)
+            sample_frames(source, count=1, dry_run=True)
         else:
             encode_video(source, target_size=1, dry_run=True)
 

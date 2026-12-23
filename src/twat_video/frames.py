@@ -9,6 +9,7 @@ from twat.common.files import check_output
 from twat_video.ffmpeg import EVEN_SIZE, CommandResult, count_frames, media_info, render
 
 _STILL = ["-fps_mode", "passthrough", "-frames:v", "1", "-update", "1", "-q:v", "2"]
+DURATION_SLACK = 0.5  # seconds
 
 
 def images_to_video(
@@ -97,6 +98,9 @@ def sample_frames(
     source = Path(input_path)
     folder = Path(output_dir) if output_dir else source.parent
     duration = media_info(source, need_duration=True).require_duration()
+    if 0.5 * duration / count < DURATION_SLACK:
+        # The header can claim more than is displayed, which would put the last sample past the end.
+        duration = media_info(source, exact=True).require_duration()
     targets = [folder / f"{source.stem}-{i:02d}.{ext}" for i in range(1, count + 1)]
     for target in targets:
         check_output(target, [source], overwrite=overwrite)

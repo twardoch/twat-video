@@ -58,7 +58,11 @@ def _command(func: Callable[..., Any]) -> Callable[..., Any]:
             if result.job_id and not result.files:
                 command = shlex.join(["twat-video", "query", result.backend, result.job_id])
                 error(f"Job pending. Collect with {command}")
-            return "\n".join(map(str, result.files)) or None
+            if not result.files:
+                # Pika answers with a quote that needs approval. Other raw fields can hold credentials.
+                reply = {key: result.raw[key] for key in ("quote", "request_id") if key in result.raw}
+                error(f"{result.backend} returned no video. {json.dumps(reply) if reply else ''}".rstrip())
+            return "\n".join(map(str, result.files))
         return _show(result)
 
     return run
