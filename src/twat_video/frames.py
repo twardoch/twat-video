@@ -97,16 +97,19 @@ def sample_frames(
         raise ValueError(msg)
     source = Path(input_path)
     folder = Path(output_dir) if output_dir else source.parent
-    duration = media_info(source, need_duration=True).require_duration()
-    if 0.5 * duration / count < DURATION_SLACK:
+    info = media_info(source)
+    if info.duration is None or 0.5 * info.duration / count < DURATION_SLACK:
         # The header can claim more than is displayed, which would put the last sample past the end.
-        duration = media_info(source, exact=True).require_duration()
+        info = media_info(source, exact=True)
+    duration = info.require_duration()
+    # Seeking picks the next frame, so stop between the last two.
+    latest = max(0.0, duration - 1.5 / info.fps) if info.fps else duration
     targets = [folder / f"{source.stem}-{i:02d}.{ext}" for i in range(1, count + 1)]
     for target in targets:
         check_output(target, [source], overwrite=overwrite)
     return [
         render(
-            ["-ss", f"{(i + 0.5) * duration / count:.3f}", "-i", str(source), "-map", "0:v:0", *_STILL],
+            ["-ss", f"{min((i + 0.5) * duration / count, latest):.3f}", "-i", str(source), "-map", "0:v:0", *_STILL],
             target, inputs=[source], overwrite=overwrite, dry_run=dry_run,
         )
         for i, target in enumerate(targets)
