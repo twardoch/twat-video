@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `%d` or `*` in them, skips hidden files, and fails if an image cannot be read instead of leaving it out.
 - `encode --codec av1` uses libaom when FFmpeg has no SVT-AV1, as in some Windows builds, and says so
   when it has neither.
+- `encode` no longer drops frames of a video that states too low a frame rate, such as an MKV cut or copied
+  without re-encoding in which one frame stays on screen for a while. If you encoded such files with an
+  earlier version, encode them again with `--overwrite`.
 - Names, tags and errors from FFmpeg are read as UTF-8, so non-English ones survive on Windows.
 
 ## [3.0.1] - 2026-12-23

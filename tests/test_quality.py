@@ -276,7 +276,7 @@ def _cut_with_held_frame(source: Path, target: Path, *, start: float, duration: 
     return target
 
 
-@pytest.fixture(params=["split", "held", "avi", "variable"])
+@pytest.fixture(params=["split", "held", "held-mkv", "avi", "variable"])
 def awkward(request: pytest.FixtureRequest, tmp_path: Path, clips: dict[str, Path]) -> Path:
     """Hidden packets before time 0, a cut inside a held frame, no presentation times, or a gap between frames."""
     from conftest import make_clip
@@ -292,14 +292,46 @@ def awkward(request: pytest.FixtureRequest, tmp_path: Path, clips: dict[str, Pat
     if request.param == "split":
         split_segment(long, folder / "a.mp4", start=4.4, duration=5)
         return folder / "a.mp4"
-    if request.param == "held":
-        return _cut_with_held_frame(long, folder / "a.mp4", start=3, duration=6)
+    if request.param.startswith("held"):
+        suffix = ".mkv" if request.param == "held-mkv" else ".mp4"
+        return _cut_with_held_frame(long, folder / f"a{suffix}", start=3, duration=6)
     if request.param == "avi":
         run_ffmpeg(["-i", str(long), "-t", "4", "-c:v", "copy", "-c:a", "pcm_s16le", str(folder / "a.avi")])
         return folder / "a.avi"
     gap = ["-vf", "select='not(between(n,20,45))'", "-fps_mode", "vfr"]
     run_ffmpeg(["-i", str(long), "-t", "4", *gap, "-c:a", "aac", str(folder / "a.mkv")])
     return folder / "a.mkv"
+
+
+@pytest.mark.usefixtures("clips")
+@pytest.mark.parametrize("codec", ["h264", "h265"])
+@pytest.mark.parametrize("size", [None, 0.2])
+def test_encode_when_held_frame_lowers_the_mkv_rate_then_keeps_every_frame_and_time(
+    tmp_path: Path, codec: str, size: float | None
+) -> None:
+    from conftest import make_clip
+
+    from twat_video.integrity import picture_times
+
+    source = tmp_path / "a.mkv"
+    held = ["-vf", "select='not(between(n,60,129))'", "-fps_mode", "vfr", "-an"]
+    run_ffmpeg(["-i", str(make_clip(tmp_path / "clip.mp4", seconds=12)), *held, str(tmp_path / "held.mp4")])
+    run_ffmpeg(["-i", str(tmp_path / "held.mp4"), "-c", "copy", str(source)])  # stores the average rate
+    target = tmp_path / "b.mp4"
+    encode_video(source, target, codec=codec, speed="ultrafast", target_size=size)
+    (count, shown), (encoded, encoded_shown) = picture_times(source), picture_times(target)
+    assert (count, encoded) == (230, 230)
+    assert encoded_shown == pytest.approx(shown, abs=0.002)
+
+
+@pytest.mark.parametrize("rate", ["24000/1001", "25", "60000/1001", "120"])
+@pytest.mark.parametrize("ext", ["mkv", "mp4"])
+@pytest.mark.usefixtures("clips")
+def test_encode_when_rate_is_steady_then_time_base_is_left_alone(tmp_path: Path, rate: str, ext: str) -> None:
+    source = tmp_path / f"a.{ext}"
+    run_ffmpeg(["-f", "lavfi", "-i", f"testsrc=size=64x64:rate={rate}:duration=8", str(source)])
+    result = encode_video(source, dry_run=True)
+    assert "-enc_time_base" not in result.command
 
 
 def test_encode_when_timestamps_are_awkward_then_compares_and_resumes(awkward: Path) -> None:

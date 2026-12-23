@@ -17,6 +17,7 @@ from twat_video.ffmpeg import (
     file_arg,
     has_one_frame,
     media_info,
+    rate_drops_frames,
     render,
     run_ffmpeg,
     skipped,
@@ -241,6 +242,8 @@ def encode_video(
     if codec == "h265" and source.is_file() and has_one_frame(source):
         # x265 can give a lone frame no valid time, unless B-frames are off.
         preset = with_options(preset, extra=(*preset.extra, "-bf", "0"))
+    if source.is_file() and rate_drops_frames(source):
+        preset = with_options(preset, extra=(*preset.extra, "-enc_time_base", "demux"))
     sizing = target_size is not None
     info = None
     if sizing or source.is_file():
