@@ -17,7 +17,7 @@ uv pip install 'twat-video[all]'     # every extra
 | `image` | numpy, Pillow | `framedrop`, `apng` |
 | `reverb` | pedalboard, numpy | `reverb` |
 | `similarity` | numpy | `match` |
-| `genai` | twat-genai | `genai` |
+| `genai` | twat-genai with all backends | `generate`, `animate`, `backends`, `models`, `query` |
 
 ## Use
 
@@ -62,7 +62,10 @@ Every verb accepts `--help`. FFmpeg verbs accept `--dry-run`, which prints the c
 | `fix-srt` | Repair overlapping or too-short cues |
 | `match` | Rename videos after their visually closest reference |
 | `probe` | ffprobe metadata as JSON |
-| `genai` | Generate a video through `twat_genai` |
+| `generate` | Turn a prompt into a video |
+| `animate` | Animate a still image from a local path or URL |
+| `backends`, `models` | List video backends or the models for one backend |
+| `query` | Check a job once and save any finished videos |
 | `version` | Print the version |
 
 ## From Python

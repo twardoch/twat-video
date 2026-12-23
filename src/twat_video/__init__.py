@@ -9,7 +9,7 @@ from twat_video.effects import grain, ken_burns
 from twat_video.encode import encode_video
 from twat_video.ffmpeg import CommandResult, ffprobe_json, run_command, run_ffmpeg
 from twat_video.frames import extract_frame, first_last_frames, images_to_video, sample_frames
-from twat_video.genai import generate_video
+from twat_video.genai import animate_image, generate_video
 from twat_video.ramp import in_out
 from twat_video.room import reverb
 from twat_video.sharpest import framedrop
@@ -21,6 +21,7 @@ from twat_video.transform import crop_scale, half, mask_half, negate
 __all__ = [
     "CommandResult",
     "__version__",
+    "animate_image",
     "apng",
     "change_fps",
     "concat",

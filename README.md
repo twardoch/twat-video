@@ -16,7 +16,7 @@ uv pip install 'twat-video[all]'     # every extra
 | `image` | numpy, Pillow | `framedrop`, `apng` |
 | `reverb` | pedalboard, numpy | `reverb` |
 | `similarity` | numpy | `match` |
-| `genai` | twat-genai | `genai` |
+| `genai` | twat-genai with all backends | `generate`, `animate`, `backends`, `models`, `query` |
 
 ## Use
 
@@ -68,11 +68,45 @@ Input aliases are rejected even with `--overwrite`. To repair subtitles in place
 | `fix-srt` | Repair overlapping or too-short cues |
 | `match` | Rename videos after their visually closest reference |
 | `probe` | ffprobe metadata as JSON |
-| `genai` | Generate a video through `twat_genai` |
+| `generate` | Turn a prompt into a video |
+| `animate` | Animate a still image from a local path or URL |
+| `backends`, `models` | List video backends or the models for one backend |
+| `query` | Check a job once and save any finished videos |
 | `version` | Print the version |
 
 `reverse` uses temporary disk space for lossless chunks and checks the decoded frame count before publishing.
 GIFs, variable frame rates and unreliable timestamps trigger a warning because the whole video must fit in memory.
+
+## Generate a video
+
+Install the `genai` extra and choose a backend that supports text to video
+(`t2v`) or image to video (`i2v`). Set `TWAT_VIDEO_BACKEND` for a default
+or pass `--backend` for one request.
+
+```bash
+uv pip install 'twat-video[genai]'
+twat-video backends
+twat-video models chutes
+export TWAT_VIDEO_BACKEND=chutes
+twat-video generate --prompt "Waves at dusk" --output waves.mp4 --dry-run
+twat-video-animate beach.png --prompt "The tide rolls in" --output tide.mp4 --dry-run
+```
+
+The preview shows common options and the names of extra options. It omits
+image URLs, extra option values and the raw backend response.
+Configure the backend before removing `--dry-run`. **Submitting a request can
+spend credits.** Some backends also need a signed-in account to list models.
+Use `--model` to choose a model. Options such as `--duration`, `--ratio` and
+`--seed` depend on the backend. Extra options go straight to it.
+
+Saved paths and listings go to stdout, one per line. Previews and job
+instructions go to stderr. If a job is still running, the command exits
+non-zero. Use the backend and full ID from the message to check again without
+resubmitting. For example, a pending Quotio Grok job can be collected with
+
+```bash
+twat-video query quotio-grok 't2v:REQUEST_ID' --output waves.mp4
+```
 
 ## From Python
 

@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Generate video from text or a still image with `generate` and `animate`
+  (`generate_video` and `animate_image` in Python). Select a backend with
+  `--backend` or `TWAT_VIDEO_BACKEND`. The `genai` extra installs `twat-genai[all]>=3.0.0`.
+- Discover video backends and models with `backends` and `models`. Use `query`
+  to collect a pending job without submitting it again. Each command also has
+  a standalone `twat-video-<verb>` script.
 - Verbs ported from personal video scripts: `half`, `mask-half`, `negate`, `shorten`, `in-out`,
   `framedrop`, `split-parts`, `merge-by-gap`, `dub`, `dub-folder`, `predub`, `images-to-video`,
   `frame`, `first-last`, `sample-frames`, `apng`, `encode`, `fix-srt`, `match`.
@@ -86,6 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The placeholder `genai` verb and `twat-video-genai` script.
 - `import-audio` (use `dub`), `--max-gap`, `VideoClip`, `repair_srt_text`, `twat_video.operations`.
 - Developer extras, font-organizer test stubs, old scripts and agent files.
 

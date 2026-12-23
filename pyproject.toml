@@ -31,7 +31,7 @@ email = "adam+github@twardoch.com"
 reverb = ["pedalboard>=0.9", "numpy>=1.26"]
 similarity = ["numpy>=1.26"]
 image = ["numpy>=1.26", "pillow>=10"]
-genai = ["twat-genai"]
+genai = ["twat-genai[all]>=3.0.0"]
 all = ["twat-video[genai,image,reverb,similarity]"]
 
 [project.urls]
@@ -71,7 +71,11 @@ twat-video-extract-subtitles = "twat_video.__main__:cmd_extract_subtitles"
 twat-video-fix-srt = "twat_video.__main__:cmd_fix_srt"
 twat-video-match = "twat_video.__main__:cmd_match"
 twat-video-probe = "twat_video.__main__:cmd_probe"
-twat-video-genai = "twat_video.__main__:cmd_genai"
+twat-video-generate = "twat_video.__main__:cmd_generate"
+twat-video-animate = "twat_video.__main__:cmd_animate"
+twat-video-backends = "twat_video.__main__:cmd_backends"
+twat-video-models = "twat_video.__main__:cmd_models"
+twat-video-query = "twat_video.__main__:cmd_query"
 
 [project.entry-points."twat.plugins"]
 video = "twat_video"

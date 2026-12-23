@@ -4,12 +4,15 @@
 import functools
 import json
 import shlex
+import sys
 from collections.abc import Callable
+from inspect import signature
 from typing import Any
 
-from twat.common.cli import run_cli
+from twat.common.cli import error, run_cli
 
 import twat_video as video
+from twat_video import genai
 from twat_video.ffmpeg import video_duration
 
 
@@ -24,12 +27,39 @@ def _show(result: object) -> object:
     return result
 
 
+def _preview(func: Callable[..., Any], result: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
+    """Show the planned request without provider payloads, extra values or signed URLs."""
+    request = signature(func).bind(*args, **kwargs).arguments
+    request.update(backend=result.backend, operation=result.operation)
+    if "params" in request:
+        request["params"] = sorted(request["params"])
+    if "://" in str(request.get("image", "")):
+        request["image"] = "<URL>"
+    sys.stderr.write(json.dumps(request, ensure_ascii=False, default=str) + "\n")
+
+
 def _command(func: Callable[..., Any]) -> Callable[..., Any]:
     """Keep the library signature while formatting results for the CLI."""
 
     @functools.wraps(func)
     def run(*args: Any, **kwargs: Any) -> object:
-        return _show(func(*args, **kwargs))
+        if func in (video.generate_video, video.animate_image) and "operation" in kwargs:
+            error("The command determines the operation. Omit --operation.", code=2)
+        if func is video.animate_image and "images" in kwargs:
+            error("Use animate IMAGE without --images.", code=2)
+        try:
+            result = func(*args, **kwargs)
+        except genai.MissingBackendError as exc:
+            error(str(exc), code=2)
+        if func in (video.generate_video, video.animate_image, genai.query):
+            if kwargs.get("dry_run"):
+                _preview(func, result, args, kwargs)
+                return None
+            if result.job_id and not result.files:
+                command = shlex.join(["twat-video", "query", result.backend, result.job_id])
+                error(f"Job pending. Collect with {command}")
+            return "\n".join(map(str, result.files)) or None
+        return _show(result)
 
     return run
 
@@ -39,9 +69,16 @@ def version() -> str:
     return video.__version__
 
 
-def genai(prompt: str, *, image: str | None = None, output_dir: str = "generated_videos") -> object:
-    """Generate a video via a twat_genai backend (requires twat-genai)."""
-    return video.generate_video(prompt, image=image, output_dir=output_dir)
+def backends() -> None:
+    """List video backends and their supported operations."""
+    for name, operations in genai.video_backends().items():
+        print(name, *operations)
+
+
+def models(backend: str | None = None) -> None:
+    """List video models for a backend or TWAT_VIDEO_BACKEND."""
+    for model in genai.video_models(backend):
+        print(model)
 
 
 def probe(path: str, *, dry_run: bool = False) -> str | video.CommandResult:
@@ -88,7 +125,11 @@ _FUNCTIONS: dict[str, Callable[..., Any]] = {
     "fix-srt": video.fix_srt,
     "match": video.match,
     "probe": probe,
-    "genai": genai,
+    "generate": video.generate_video,
+    "animate": video.animate_image,
+    "backends": backends,
+    "models": models,
+    "query": genai.query,
 }
 
 COMMANDS: dict[str, Callable[..., Any]] = {verb: _command(func) for verb, func in _FUNCTIONS.items()}
