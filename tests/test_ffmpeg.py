@@ -4,6 +4,7 @@
 import errno
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -11,7 +12,7 @@ from unittest.mock import patch
 import pytest
 
 from twat_video import crop_scale, dub, negate
-from twat_video.ffmpeg import parse_media_info, run_command
+from twat_video.ffmpeg import parse_media_info, run_command, run_ffmpeg
 
 
 def test_render_when_dry_run_then_checks_output_and_overwrite(tmp_path: Path) -> None:
@@ -217,3 +218,44 @@ def test_display_span_when_frame_fields_vary_then_reads_them_by_name() -> None:
         probe.return_value.stdout = json.dumps(outputs[2])
         assert _display_span("clip.mp4", 25) == (2, 0.08)
     assert probe.call_args.args[0][probe.call_args.args[0].index("-of") + 1] == "json"
+
+
+def _run_with_ascii_locale(code: str, *args: str) -> str:
+    """Run Python where text is not UTF-8 by default, as on Windows."""
+    env = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+    return subprocess.run([sys.executable, "-c", code, *args], check=True, capture_output=True, env=env).stdout.decode()
+
+
+def test_run_command_when_locale_is_not_utf8_then_text_survives() -> None:
+    stub = r"import sys; sys.stdout.buffer.write(b'\xe4\xb8\xad \xc3\x81 \xff'); sys.stderr.buffer.write(b'\xd0\x9f')"
+    code = """if True:
+        import sys
+        from twat_video.ffmpeg import run_command
+        done = run_command([sys.executable, "-c", sys.argv[1]])
+        print(ascii([done.stdout, done.stderr]))
+        try:
+            run_command([sys.executable, "-c", sys.argv[1] + "; sys.exit(1)"])
+        except RuntimeError as exc:
+            print(ascii(str(exc)))
+    """
+    first, second = _run_with_ascii_locale(code, stub).splitlines()
+    assert first == ascii(["\u4e2d \u00c1 \ufffd", "\u041f"])
+    assert second == ascii("\u041f")
+
+
+def test_ffprobe_json_when_locale_is_not_utf8_then_name_and_tag_survive(
+    tmp_path: Path, clips: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    title = "\u4e2d\u6587 \u0141\u00f3d\u017a \u00c1"
+    source = tmp_path / f"{title}.mp4"
+    run_ffmpeg(["-i", str(clips["silent"]), "-c", "copy", "-metadata", f"title={title}", str(source)])
+    code = """if True:
+        import os
+        from twat_video.ffmpeg import ffprobe_json
+        name, = os.listdir()
+        facts = ffprobe_json(name)["format"]
+        print(ascii([facts["filename"], facts["tags"]["title"]]))
+    """
+    monkeypatch.chdir(tmp_path)
+    found = _run_with_ascii_locale(code)
+    assert found.strip() == ascii([f"file:{source.name}", title])

@@ -64,7 +64,13 @@ def run_command(command: Sequence[str], *, dry_run: bool = False) -> CommandResu
     if dry_run:
         return CommandResult(cmd, 0, "", "", dry_run=True)
     completed = subprocess.run(  # noqa: S603
-        cmd, check=False, capture_output=True, text=True, stdin=subprocess.DEVNULL
+        # FFmpeg writes UTF-8 everywhere, while Python expects the system encoding on Windows.
+        cmd,
+        check=False,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        stdin=subprocess.DEVNULL,
     )
     if completed.returncode != 0:
         msg = completed.stderr.strip() or f"command failed with exit code {completed.returncode}"
