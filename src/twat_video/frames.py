@@ -13,10 +13,10 @@ _STILL = ["-fps_mode", "passthrough", "-frames:v", "1", "-update", "1", "-q:v", 
 DURATION_SLACK = 0.5  # seconds
 
 
-def _image_head(path: Path) -> bytes:
-    """The part of a file that names its format and, in a PNG, comes before the pixels."""
+def _is_animated_png(path: Path) -> bool:
     with path.open("rb") as file:
-        return file.read(1 << 20).partition(b"IDAT")[0]
+        # The mark of an animation comes before the pixels.
+        return file.read(4) == b"\x89PNG" and b"acTL" in file.read(1 << 20).partition(b"IDAT")[0]
 
 
 def _check_formats(images: list[Path]) -> None:
@@ -26,7 +26,8 @@ def _check_formats(images: list[Path]) -> None:
         with path.open("rb") as file:
             start = file.read(4)
         known = {b"\x89PNG": "PNG", b"\xff\xd8": "JPEG"}
-        named = path.suffix.lstrip(".").upper()
+        suffix = path.suffix.lstrip(".").upper()
+        named = {"JPG": "JPEG", "TIF": "TIFF"}.get(suffix, suffix)
         return next((name for magic, name in known.items() if start.startswith(magic)), named)
 
     kinds = {kind(path): path.name for path in reversed(images)}
@@ -41,7 +42,7 @@ def _image_list(images: list[Path], work: Path) -> str:
     lines = []
     for i, image in enumerate(images):
         path = image.absolute()
-        if b"acTL" in _image_head(path):  # an animated PNG would add all its frames
+        if _is_animated_png(path):  # the list would show all its frames
             still = work / f"{i}.png"
             run_ffmpeg(["-f", "png_pipe", "-i", str(path), "-frames:v", "1", "-update", "1", str(still)])
             path = still

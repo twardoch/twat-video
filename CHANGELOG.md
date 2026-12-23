@@ -23,8 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a while, or a clip with a burst of fast frames. This covers `encode`, `negate`, `crop-scale`, `half`, `mask-half`, `grain`, `in-out` with fades only,
   `shorten`, `reverse`, `split-parts` and `predub`. If you converted such files with an earlier version, do it
   again with `--overwrite`. Commands for videos with a steady rate are unchanged.
-- `concat`, `merge-by-gap` and `framedrop` use the real frame rate of a video with a held frame instead of its
-  average, which lost or slowed down frames. `concat --window` cuts such clips at the frames it compared.
+- `concat` and `merge-by-gap` use the real frame rate of a first clip with a held frame instead of its average,
+  which lost frames. A first clip with a burst of fast frames can raise the output to 120 or 240 fps.
+  `concat --window` cuts such clips at the frames it compared.
+- `framedrop` chooses from the frames that a video really has, even if they are not evenly spaced.
 - `predub` keeps the part of the picture after a held frame, which FFmpeg 9.1 could cut off.
 - Names, tags and errors from FFmpeg are read as UTF-8, so non-English ones survive on Windows.
 

@@ -159,6 +159,24 @@ def test_images_to_video_when_formats_are_mixed_then_names_the_cause(tmp_path: P
     assert media_info(tmp_path / "in.mp4").frames == 2
 
 
+@pytest.mark.usefixtures("clips")
+def test_images_to_video_when_jpeg_holds_the_mark_of_animated_png_then_reads_it_as_jpeg(tmp_path: Path) -> None:
+    folder = tmp_path / "in"
+    _write_grays(folder, {"a.jpg": 40, "b.jpg": 80})
+    with (folder / "b.jpg").open("ab") as file:
+        file.write(b"acTL")
+    video.images_to_video(folder, pattern="*.jpg")
+    assert gray_values(tmp_path / "in.mp4") == pytest.approx([40, 80], abs=10)
+
+
+@pytest.mark.usefixtures("clips")
+def test_images_to_video_when_suffixes_name_one_format_then_accepts_them(tmp_path: Path) -> None:
+    folder = tmp_path / "in"
+    _write_grays(folder, {"a.tif": 40, "b.tiff": 80})
+    video.images_to_video(folder, pattern="*.tif*")
+    assert media_info(tmp_path / "in.mp4").frames == 2
+
+
 def test_images_to_video_when_dry_run_then_list_is_a_placeholder(tmp_path: Path) -> None:
     (tmp_path / "a.png").touch()
     command = video.images_to_video(tmp_path, tmp_path / "out.mp4", dry_run=True).command

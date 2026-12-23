@@ -178,6 +178,17 @@ def test_framedrop_when_rate_is_too_low_then_reads_every_frame_and_keeps_the_len
         assert frame_times(target)[-1] == pytest.approx(frame_times(source)[-1], abs=0.1)
 
 
+def test_framedrop_when_clip_has_a_fast_burst_then_windows_hold_real_frames(
+    tmp_path: Path, burst: tuple[Path, int]
+) -> None:
+    pytest.importorskip("numpy")
+    source, count = burst
+    framedrop(source, tmp_path / "out.mp4", window=6, keep=1, keep_duration=True)
+    kept = len(frame_times(tmp_path / "out.mp4"))
+    assert kept == count // 6
+    assert media_info(tmp_path / "out.mp4").duration == pytest.approx(6, abs=0.2)
+
+
 def test_first_last_when_rate_is_too_low_then_saves_the_real_ends(tmp_path: Path, low_rate: Path) -> None:
     stills = [gray_values(result.outputs[0])[0] for result in first_last_frames(low_rate, tmp_path)]
     shown = gray_values(low_rate)
