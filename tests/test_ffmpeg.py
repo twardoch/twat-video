@@ -4,6 +4,7 @@
 import errno
 import json
 import os
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -42,7 +43,7 @@ def test_render_when_ffmpeg_fails_then_leaves_no_partial_output(tmp_path: Path) 
 
 def test_run_command_when_failing_then_raises_stderr() -> None:
     with pytest.raises(RuntimeError, match=r"exit code|No such"):
-        run_command(["false"])
+        run_command([sys.executable, "-c", "raise SystemExit(1)"])
 
 
 @pytest.mark.parametrize(
