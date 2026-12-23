@@ -1,0 +1,237 @@
+"""Splitting, gluing and merging clips."""
+# this_file: src/twat_video/editing.py
+
+import subprocess
+from collections.abc import Sequence
+from itertools import pairwise
+from pathlib import Path
+
+from twat_video.ffmpeg import (
+    CommandResult,
+    MediaInfo,
+    check_outputs,
+    media_info,
+    render,
+)
+
+_THUMB = 64  # side of the grey thumbnails used to match frames
+
+
+def split_bounds(
+    total: int,
+    fps: float,
+    *,
+    parts: int | None = None,
+    seconds: float | None = None,
+    frames: int | None = None,
+) -> list[tuple[int, int]]:
+    """Frame ranges `[start, end)` for exactly one of parts, seconds or frames."""
+    given = [value for value in (parts, seconds, frames) if value is not None]
+    if len(given) != 1 or given[0] <= 0:
+        msg = "give exactly one positive value: --parts, --seconds or --frames"
+        raise ValueError(msg)
+    if parts is not None:
+        if parts > total:
+            msg = f"cannot split {total} frames into {parts} parts"
+            raise ValueError(msg)
+        edges = [round(i * total / parts) for i in range(parts + 1)]
+    else:
+        step = frames if frames is not None else max(1, round((seconds or 0) * fps))
+        edges = [*range(0, total, step), total]
+    return list(pairwise(edges))
+
+
+def split_parts(
+    input_path: str | Path,
+    output_dir: str | Path | None = None,
+    *,
+    parts: int | None = None,
+    seconds: float | None = None,
+    frames: int | None = None,
+    overwrite: bool = False,
+    dry_run: bool = False,
+) -> list[CommandResult]:
+    """Cut a video into frame-exact pieces (re-encoded), named `<stem>_01.ext`."""
+    source = Path(input_path)
+    info = media_info(source)
+    bounds = split_bounds(
+        round(info.duration * info.fps), info.fps,
+        parts=parts, seconds=seconds, frames=frames,
+    )  # fmt: skip
+    folder = Path(output_dir) if output_dir else source.parent
+    width = max(2, len(str(len(bounds))))
+    targets = [folder / f"{source.stem}_{i:0{width}d}{source.suffix}" for i in range(1, len(bounds) + 1)]
+    check_outputs(targets, [source], overwrite=overwrite)
+    if not dry_run:
+        folder.mkdir(parents=True, exist_ok=True)
+    results = []
+    for (start, end), target in zip(bounds, targets, strict=True):
+        args = ["-i", str(source), "-vf", f"trim=start_frame={start}:end_frame={end},setpts=PTS-STARTPTS"]
+        if info.has_audio:
+            span = f"atrim={start / info.fps:.6f}:{end / info.fps:.6f},asetpts=PTS-STARTPTS"
+            args += ["-af", span]
+        results.append(render(args, target, inputs=[source], overwrite=overwrite, dry_run=dry_run))
+    return results
+
+
+def concat_graph(
+    infos: Sequence[MediaInfo],
+    trims: Sequence[tuple[int, int]] | None = None,
+    *,
+    hold: float = 0.0,
+    gap: float = 0.0,
+    color: str = "000000",
+) -> tuple[str, bool]:
+    """A filter graph joining clips at the first clip's size and frame rate.
+
+    `hold` freezes each clip's first and last frame; `gap` adds a solid `color`
+    interval around it. Returns the graph and whether it has an `[a]` output.
+    """
+    first = infos[0]
+    width, height, fps = first.width // 2 * 2, first.height // 2 * 2, first.fps
+    audio = any(info.has_audio for info in infos)
+    chains, labels = [], ""
+    for i, info in enumerate(infos):
+        start, end = trims[i] if trims else (0, round(info.duration * info.fps))
+        length = (end - start) / info.fps
+        video = f"[{i}:v:0]"
+        if trims:
+            video += f"trim=start_frame={start}:end_frame={end},setpts=PTS-STARTPTS,"
+        video += (
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps:.8g},format=yuv420p"
+        )
+        if hold > 0:
+            video += f",tpad=start_mode=clone:start_duration={hold:g}:stop_mode=clone:stop_duration={hold:g}"
+        if gap > 0:
+            video += f",tpad=start_mode=add:start_duration={gap:g}:stop_mode=add:stop_duration={gap:g}:color=0x{color}"
+        chains.append(f"{video}[v{i}]")
+        labels += f"[v{i}]"
+        if not audio:
+            continue
+        lead = hold + gap
+        whole = length + 2 * lead
+        if info.has_audio:
+            sound = f"[{i}:a:0]"
+            if trims:
+                sound += f"atrim={start / info.fps:.6f}:{end / info.fps:.6f},asetpts=PTS-STARTPTS,"
+            sound += "aresample=48000,aformat=channel_layouts=stereo"
+            if lead > 0:
+                sound += f",adelay={round(lead * 1000)}:all=1"
+            sound += f",apad,atrim=duration={whole:.6f}"
+        else:
+            sound = f"anullsrc=r=48000:cl=stereo,atrim=duration={whole:.6f}"
+        chains.append(f"{sound}[a{i}]")
+        labels += f"[a{i}]"
+    out = "[v][a]" if audio else "[v]"
+    chains.append(f"{labels}concat=n={len(infos)}:v=1:a={int(audio)}{out}")
+    return ";".join(chains), audio
+
+
+def best_cut(tail: Sequence[bytes], head: Sequence[bytes]) -> tuple[int, int]:
+    """Indices of the most alike pair: cut before `tail[i]`, resume at `head[j]`."""
+
+    def distance(pair: tuple[int, int]) -> int:
+        return sum((a - b) * (a - b) for a, b in zip(tail[pair[0]], head[pair[1]], strict=True))
+
+    return min(((i, j) for i in range(len(tail)) for j in range(len(head))), key=distance)
+
+
+def thumbnails(path: str | Path) -> list[bytes]:
+    """Every frame of `path` as a small grey image."""
+    command = [
+        "ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:v:0",
+        "-vf", f"scale={_THUMB}:{_THUMB},format=gray", "-f", "rawvideo", "-",
+    ]  # fmt: skip
+    done = subprocess.run(command, capture_output=True, check=False)  # noqa: S603
+    if done.returncode:
+        raise RuntimeError(done.stderr.decode(errors="replace").strip())
+    size = _THUMB * _THUMB
+    return [done.stdout[i : i + size] for i in range(0, len(done.stdout), size)]
+
+
+def seamless_trims(inputs: Sequence[str | Path], window: int) -> list[tuple[int, int]]:
+    """Frame ranges that join each clip to the next where they look most alike."""
+    clips = [thumbnails(path) for path in inputs]
+    trims = [(0, len(frames)) for frames in clips]
+    for i in range(len(clips) - 1):
+        start, end = trims[i]
+        tail = clips[i][max(start, end - window) : end]
+        cut, resume = best_cut(tail, clips[i + 1][:window])
+        trims[i] = (start, end - len(tail) + cut)
+        trims[i + 1] = (resume, trims[i + 1][1])
+    return trims
+
+
+def _join(
+    output: str | Path,
+    inputs: Sequence[str | Path],
+    trims: list[tuple[int, int]] | None,
+    *,
+    hold: float,
+    gap: float,
+    color: str | int,
+    overwrite: bool,
+    dry_run: bool,
+) -> CommandResult:
+    check_outputs([output], inputs, overwrite=overwrite)
+    infos = [media_info(path) for path in inputs]
+    hex_color = f"{color:06d}" if isinstance(color, int) else color.lstrip("#")
+    graph, audio = concat_graph(infos, trims, hold=hold, gap=gap, color=hex_color)
+    args = [part for path in inputs for part in ("-i", str(path))]
+    args += ["-filter_complex", graph, "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p"]
+    if audio:
+        args += ["-map", "[a]", "-c:a", "aac"]
+    return render(args, output, inputs=inputs, overwrite=overwrite, dry_run=dry_run)
+
+
+def concat(
+    output_path: str | Path,
+    *input_paths: str | Path,
+    window: int = 0,
+    overwrite: bool = False,
+    dry_run: bool = False,
+) -> CommandResult:
+    """Glue clips in the given order.
+
+    With `window` > 0, search that many frames on each side of every joint for the
+    most alike pair and cut there, for a seamless transition.
+    """
+    if not input_paths:
+        msg = "at least one input clip is required"
+        raise ValueError(msg)
+    trims = seamless_trims(input_paths, window) if window > 0 else None
+    return _join(
+        output_path, input_paths, trims, hold=0, gap=0, color="000000",
+        overwrite=overwrite, dry_run=dry_run,
+    )  # fmt: skip
+
+
+def merge_by_gap(
+    output_path: str | Path,
+    *input_paths: str | Path,
+    hold: float = 2.0,
+    gap: float = 2.0,
+    color: str = "000000",
+    overwrite: bool = False,
+    dry_run: bool = False,
+) -> CommandResult:
+    """Merge clips, holding their first and last frames, with solid gaps between.
+
+    A single directory argument stands for its video files in name order.
+    """
+    if len(input_paths) == 1 and Path(input_paths[0]).is_dir():
+        input_paths = tuple(
+            sorted(
+                p for p in Path(input_paths[0]).iterdir()
+                if p.suffix.lower() in {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
+                and p.resolve() != Path(output_path).resolve()
+            )
+        )  # fmt: skip
+    if not input_paths:
+        msg = "no input clips found"
+        raise ValueError(msg)
+    return _join(
+        output_path, input_paths, None, hold=hold, gap=gap, color=color,
+        overwrite=overwrite, dry_run=dry_run,
+    )  # fmt: skip

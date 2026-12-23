@@ -1,0 +1,63 @@
+"""Splitting, gluing and merging."""
+# this_file: tests/test_editing.py
+
+from pathlib import Path
+
+import pytest
+
+from twat_video import concat, merge_by_gap, split_parts
+from twat_video.editing import best_cut, split_bounds
+from twat_video.ffmpeg import media_info
+from twat_video.timing import count_frames
+
+
+def test_split_bounds_when_modes_then_cover_all_frames() -> None:
+    assert split_bounds(10, 25, parts=3) == [(0, 3), (3, 7), (7, 10)]
+    assert split_bounds(10, 25, frames=4) == [(0, 4), (4, 8), (8, 10)]
+    assert split_bounds(50, 25, seconds=1) == [(0, 25), (25, 50)]
+
+
+@pytest.mark.parametrize("modes", [{}, {"parts": 2, "frames": 3}, {"parts": 0}, {"parts": 99}])
+def test_split_bounds_when_invalid_then_raises(modes: dict) -> None:
+    with pytest.raises(ValueError):
+        split_bounds(10, 25, **modes)
+
+
+@pytest.mark.parametrize("name", ["sound", "silent"])
+def test_split_parts_when_rendered_then_frame_exact(tmp_path: Path, clips: dict, name: str) -> None:
+    split_parts(clips[name], tmp_path, parts=2)
+    assert [count_frames(p) for p in sorted(tmp_path.iterdir())] == [12, 13]
+
+
+def test_best_cut_when_frames_match_then_found() -> None:
+    assert best_cut([b"\x00", b"\x10", b"\x90"], [b"\x50", b"\x11"]) == (1, 1)
+
+
+def test_concat_when_mixed_audio_and_size_then_joined(tmp_path: Path, clips: dict) -> None:
+    from conftest import make_clip
+
+    other = make_clip(tmp_path / "wide.mp4", audio=False, size="320x120")
+    concat(tmp_path / "all.mp4", clips["sound"], other)
+    info = media_info(tmp_path / "all.mp4")
+    assert (info.width, info.height, info.has_audio) == (160, 120, True)
+    assert info.duration == pytest.approx(2, abs=0.15)
+
+
+def test_concat_when_window_then_overlap_removed(tmp_path: Path, clips: dict) -> None:
+    concat(tmp_path / "glued.mp4", clips["silent"], clips["silent"], window=5)
+    assert count_frames(tmp_path / "glued.mp4") < 50
+
+
+def test_merge_by_gap_when_folder_then_adds_holds_and_gaps(tmp_path: Path, clips: dict) -> None:
+    folder = tmp_path / "in"
+    folder.mkdir()
+    for name in ("a.mp4", "b.mp4"):
+        (folder / name).write_bytes(clips["silent"].read_bytes())
+    merge_by_gap(tmp_path / "m.mp4", folder, hold=0.2, gap=0.4)
+    info = media_info(tmp_path / "m.mp4")
+    assert info.duration == pytest.approx(2 * (1 + 2 * 0.6), abs=0.15) and not info.has_audio
+
+
+def test_concat_when_no_inputs_then_raises() -> None:
+    with pytest.raises(ValueError, match="at least one"):
+        concat("out.mp4")
