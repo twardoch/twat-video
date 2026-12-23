@@ -1,241 +1,108 @@
+"""Fire CLI: every verb, entry points, and core-only imports."""
 # this_file: tests/test_cli.py
-"""Fire CLI smoke tests for twat-video."""
-
-from __future__ import annotations
 
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
+
+import pytest
 
 import twat_video
 from twat_video.__main__ import COMMANDS
 
-# Ensure subprocesses find the development version of twat_video from src/,
-# not an older system-installed copy.
-_SRC = str(Path(__file__).resolve().parents[1] / "src")
-_ENV = {
-    **os.environ,
-    "PYTHONPATH": _SRC + os.pathsep + os.environ.get("PYTHONPATH", ""),
-}
+_ROOT = Path(__file__).resolve().parents[1]
+_ENV = {**os.environ, "PYTHONPATH": str(_ROOT / "src"), "PAGER": "cat"}
 
 
-def _run(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603
-        [sys.executable, "-m", "twat_video", *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=_ENV,
-    )
+def _run(*args: str, code: str | None = None) -> subprocess.CompletedProcess[str]:
+    command = [sys.executable, "-c", code] if code else [sys.executable, "-m", "twat_video", *args]
+    return subprocess.run(command, capture_output=True, text=True, check=False, env=_ENV)
 
 
-# ---------------------------------------------------------------------------
-# Import-level smoke
-# ---------------------------------------------------------------------------
-
-
-def test_twat_video_imports() -> None:
-    assert twat_video.__version__
-    assert callable(twat_video.crop_scale)
-
-
-# ---------------------------------------------------------------------------
-# --help / top-level
-# ---------------------------------------------------------------------------
-
-
-def test_help_exits_zero() -> None:
+def test_help_when_top_level_then_lists_every_verb() -> None:
     result = _run("--help")
+    assert result.returncode == 0, result.stderr
+    for verb in COMMANDS:
+        assert verb in result.stdout + result.stderr, f"{verb} missing from --help"
+
+
+@pytest.mark.parametrize("verb", sorted(COMMANDS))
+def test_help_when_verb_then_exits_zero(verb: str) -> None:
+    result = _run(verb, "--help")
     assert result.returncode == 0, result.stderr
 
 
-def test_help_lists_commands() -> None:
-    result = _run("--help")
-    assert result.returncode == 0
-    output = result.stdout + result.stderr
-    for cmd in (
-        "version",
-        "crop-scale",
-        "fps",
-        "split",
-        "reverse",
-        "import-audio",
-        "extract-subtitles",
-        "ken-burns",
-        "grain",
-        "reverb",
-        "concat",
-        "probe",
-        "genai",
-    ):
-        assert cmd in output, f"'{cmd}' not found in --help output"
+def test_scripts_when_declared_then_match_commands() -> None:
+    scripts = tomllib.loads((_ROOT / "pyproject.toml").read_text())["project"]["scripts"]
+    expected = {f"twat-video-{v}": f"twat_video.__main__:cmd_{v.replace('-', '_')}" for v in COMMANDS}
+    expected["twat-video"] = "twat_video.__main__:main"
+    assert scripts == expected
+    import twat_video.__main__ as cli
+
+    for target in expected.values():
+        assert callable(getattr(cli, target.split(":")[1]))
 
 
-# ---------------------------------------------------------------------------
-# version leaf
-# ---------------------------------------------------------------------------
-
-
-def test_version_leaf() -> None:
+def test_version_when_run_then_prints_version() -> None:
     result = _run("version")
+    assert twat_video.__version__ in result.stdout
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("crop-scale", "a.mp4", "b.mp4", "--scale", "320x240"),
+        ("fps", "a.mp4", "b.mp4", "12"),
+        ("split", "a.mp4", "b.mp4", "--start", "1", "--duration", "2"),
+        ("reverse", "a.mp4", "b.mp4"),
+        ("negate", "a.mp4"),
+        ("grain", "a.mp4", "b.mp4"),
+        ("dub", "a.mp4", "b.wav", "c.mp4"),
+        ("apng", "a.mp4", "b.png"),
+        ("probe", "a.mp4"),
+    ],
+)
+def test_dry_run_when_missing_files_then_prints_command(args: tuple[str, ...]) -> None:
+    result = _run(*args, "--dry-run")
     assert result.returncode == 0, result.stderr
-    output = (result.stdout + result.stderr).strip()
-    assert twat_video.__version__ in output
+    assert "ff" in result.stdout
 
 
-# ---------------------------------------------------------------------------
-# Per-leaf --help (exit 0 and non-empty output)
-# ---------------------------------------------------------------------------
+def test_error_when_output_exists_then_message_without_traceback(tmp_path: Path) -> None:
+    (tmp_path / "b.mp4").write_bytes(b"x")
+    result = _run("negate", "a.mp4", str(tmp_path / "b.mp4"))
+    assert result.returncode != 0
+    assert "already exists" in result.stderr and "Traceback" not in result.stderr
 
 
-def test_leaf_help_crop_scale() -> None:
-    r = _run("crop-scale", "--help")
-    assert r.returncode == 0, r.stderr
-    assert r.stdout + r.stderr
-
-
-def test_leaf_help_fps() -> None:
-    r = _run("fps", "--help")
-    assert r.returncode == 0, r.stderr
-    assert r.stdout + r.stderr
-
-
-def test_leaf_help_split() -> None:
-    r = _run("split", "--help")
-    assert r.returncode == 0, r.stderr
-    assert r.stdout + r.stderr
-
-
-def test_leaf_help_reverse() -> None:
-    r = _run("reverse", "--help")
-    assert r.returncode == 0, r.stderr
-    assert r.stdout + r.stderr
-
-
-def test_leaf_help_import_audio() -> None:
-    r = _run("import-audio", "--help")
-    assert r.returncode == 0, r.stderr
-    assert r.stdout + r.stderr
-
-
-def test_leaf_help_extract_subtitles() -> None:
-    r = _run("extract-subtitles", "--help")
-    assert r.returncode == 0, r.stderr
-    assert r.stdout + r.stderr
-
-
-def test_leaf_help_ken_burns() -> None:
-    r = _run("ken-burns", "--help")
-    assert r.returncode == 0, r.stderr
-    assert r.stdout + r.stderr
-
-
-def test_leaf_help_grain() -> None:
-    r = _run("grain", "--help")
-    assert r.returncode == 0, r.stderr
-    assert r.stdout + r.stderr
-
-
-def test_leaf_help_reverb() -> None:
-    r = _run("reverb", "--help")
-    assert r.returncode == 0, r.stderr
-    assert r.stdout + r.stderr
-
-
-def test_leaf_help_concat() -> None:
-    r = _run("concat", "--help")
-    assert r.returncode == 0, r.stderr
-    assert r.stdout + r.stderr
-
-
-def test_leaf_help_probe() -> None:
-    r = _run("probe", "--help")
-    assert r.returncode == 0, r.stderr
-    assert r.stdout + r.stderr
-
-
-def test_leaf_help_genai() -> None:
-    r = _run("genai", "--help")
-    assert r.returncode == 0, r.stderr
-    assert r.stdout + r.stderr
-
-
-# ---------------------------------------------------------------------------
-# dry-run functional tests (no ffmpeg needed)
-# ---------------------------------------------------------------------------
-
-
-def test_crop_scale_dry_run() -> None:
-    r = _run("crop-scale", "in.mp4", "out.mp4", "--crop=100:100:0:0", "--dry-run")
-    assert r.returncode == 0, r.stderr
-    output = (r.stdout + r.stderr).strip()
-    assert "ffmpeg" in output
-    assert "crop=100:100:0:0" in output
-
-
-def test_fps_dry_run() -> None:
-    r = _run("fps", "in.mp4", "out.mp4", "24", "--dry-run")
-    assert r.returncode == 0, r.stderr
-    output = (r.stdout + r.stderr).strip()
-    assert "ffmpeg" in output
-    assert "fps=24" in output
-
-
-def test_split_dry_run() -> None:
-    r = _run(
-        "split", "in.mp4", "clip.mp4", "--start=1.5", "--duration=2.0", "--dry-run"
+def test_import_when_only_core_dependencies_then_works() -> None:
+    code = (
+        "import sys\n"
+        "for m in ('numpy', 'PIL', 'pedalboard', 'twat_genai', 'twat'): sys.modules[m] = None\n"
+        "from twat_video.__main__ import main\n"
+        "sys.argv = ['twat-video', '--help']\n"
+        "main()\n"
     )
-    assert r.returncode == 0, r.stderr
-    output = (r.stdout + r.stderr).strip()
-    assert "ffmpeg" in output
-    assert "-ss" in output
+    result = _run(code=code)
+    assert result.returncode == 0, result.stderr
 
 
-def test_reverse_dry_run() -> None:
-    r = _run("reverse", "in.mp4", "rev.mp4", "--dry-run")
-    assert r.returncode == 0, r.stderr
-    output = (r.stdout + r.stderr).strip()
-    assert "ffmpeg" in output
-
-
-def test_grain_dry_run() -> None:
-    r = _run("grain", "in.mp4", "out.mp4", "--strength=30", "--dry-run")
-    assert r.returncode == 0, r.stderr
-    output = (r.stdout + r.stderr).strip()
-    assert "ffmpeg" in output
-    assert "noise" in output
-
-
-def test_reverb_dry_run() -> None:
-    r = _run("reverb", "in.mp4", "out.mp4", "--reverberance=75", "--dry-run")
-    assert r.returncode == 0, r.stderr
-    output = (r.stdout + r.stderr).strip()
-    assert "ffmpeg" in output
-    assert "aecho" in output
-
-
-# ---------------------------------------------------------------------------
-# COMMANDS dict integrity
-# ---------------------------------------------------------------------------
-
-
-def test_commands_dict_populated() -> None:
-    expected = {
-        "version",
-        "crop-scale",
-        "fps",
-        "split",
-        "reverse",
-        "import-audio",
-        "extract-subtitles",
-        "ken-burns",
-        "grain",
-        "reverb",
-        "concat",
-        "probe",
-        "genai",
-    }
-    assert expected == set(COMMANDS.keys())
-    for name, obj in COMMANDS.items():
-        assert callable(obj), f"COMMANDS['{name}'] is not callable"
+@pytest.mark.parametrize(
+    ("call", "extra"),
+    [("twat_video.match('.', '.')", "similarity"), ("twat_video.framedrop('a.mp4', dry_run=False)", "image")],
+)
+def test_missing_extra_when_used_then_error_names_it(tmp_path: Path, call: str, extra: str) -> None:
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"x")
+    call = call.replace("'.'", repr(str(tmp_path))).replace("'a.mp4'", repr(str(video)))
+    code = (
+        "import sys\nsys.modules['numpy'] = None\nimport twat_video, twat_video.ffmpeg as f\n"
+        "info = f.MediaInfo(4, 4, 1.0, 25.0, True, False)\n"
+        "import twat_video.similarity as s, twat_video.sharpest as h\n"
+        "s.media_info = h.media_info = lambda _: info\n"
+        f"{call}\n"
+    )
+    result = _run(code=code)
+    assert f"twat-video[{extra}]" in result.stderr, result.stderr

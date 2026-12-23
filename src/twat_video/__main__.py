@@ -1,209 +1,63 @@
 # this_file: src/twat_video/__main__.py
 """Fire CLI entry point for twat-video."""
 
-from __future__ import annotations
+import functools
+import inspect
+import shlex
+from collections.abc import Callable
+from typing import Any
 
 import fire
 
+from twat_video import (
+    apng_export,
+    audio,
+    editing,
+    effects,
+    encode,
+    frames,
+    ramp,
+    room,
+    sharpest,
+    similarity,
+    subtitles,
+    timing,
+    transform,
+)
+from twat_video.ffmpeg import CommandResult, ffprobe_json
 
-def _version() -> str:
+
+def _show(result: object) -> object:
+    """Dry runs print the command; real runs print the files written."""
+    if isinstance(result, list) and result and isinstance(result[0], CommandResult):
+        return "\n".join(str(_show(item)) for item in result)
+    if isinstance(result, CommandResult):
+        if result.dry_run:
+            return shlex.join(result.command)
+        return "\n".join(str(path) for path in result.outputs) or result.stdout
+    return result
+
+
+def _command(func: Callable[..., Any]) -> Callable[..., Any]:
+    """Wrap a library function for Fire: format results, report errors plainly."""
+
+    @functools.wraps(func)
+    def run(*args: Any, **kwargs: Any) -> object:
+        try:
+            return _show(func(*args, **kwargs))
+        except (OSError, ValueError, RuntimeError, ImportError) as exc:
+            msg = f"error: {exc}"
+            raise SystemExit(msg) from exc
+
+    run.__signature__ = inspect.signature(func)  # type: ignore[attr-defined]
+    return run
+
+
+def version() -> str:
     """Print the installed twat-video version."""
     from twat_video.__version__ import __version__  # noqa: PLC0415
 
     return __version__
-
-
-def crop_scale(
-    input_path: str,
-    output_path: str,
-    *,
-    crop: str | None = None,
-    scale: str | None = None,
-    dry_run: bool = False,
-) -> object:
-    """Crop and/or scale a video with ffmpeg filters."""
-    from twat_video.operations import crop_scale as _crop_scale  # noqa: PLC0415
-
-    result = _crop_scale(
-        input_path, output_path, crop=crop, scale=scale, dry_run=dry_run
-    )
-    if dry_run:
-        return " ".join(result.command)
-    return result.returncode
-
-
-def fps(
-    input_path: str,
-    output_path: str,
-    fps_value: float,
-    *,
-    dry_run: bool = False,
-) -> object:
-    """Change output video frame rate."""
-    from twat_video.operations import change_fps  # noqa: PLC0415
-
-    result = change_fps(input_path, output_path, fps_value, dry_run=dry_run)
-    if dry_run:
-        return " ".join(result.command)
-    return result.returncode
-
-
-def split(
-    input_path: str,
-    output_path: str,
-    *,
-    start: float,
-    duration: float,
-    dry_run: bool = False,
-) -> object:
-    """Extract a time segment from a video without re-encoding where possible."""
-    from twat_video.operations import split_segment  # noqa: PLC0415
-
-    result = split_segment(
-        input_path, output_path, start=start, duration=duration, dry_run=dry_run
-    )
-    if dry_run:
-        return " ".join(result.command)
-    return result.returncode
-
-
-def reverse(
-    input_path: str,
-    output_path: str,
-    *,
-    no_audio: bool = False,
-    dry_run: bool = False,
-) -> object:
-    """Reverse video frames and optionally audio."""
-    from twat_video.operations import reverse_video  # noqa: PLC0415
-
-    result = reverse_video(
-        input_path, output_path, include_audio=not no_audio, dry_run=dry_run
-    )
-    if dry_run:
-        return " ".join(result.command)
-    return result.returncode
-
-
-def import_audio(
-    video_path: str,
-    audio_path: str,
-    output_path: str,
-    *,
-    dry_run: bool = False,
-) -> object:
-    """Replace or import a video's audio track from another file."""
-    from twat_video.operations import import_audio as _import_audio  # noqa: PLC0415
-
-    result = _import_audio(video_path, audio_path, output_path, dry_run=dry_run)
-    if dry_run:
-        return " ".join(result.command)
-    return result.returncode
-
-
-def extract_subtitles(
-    input_path: str,
-    output_path: str,
-    *,
-    stream: str = "0:s:0",
-    dry_run: bool = False,
-) -> object:
-    """Extract a subtitle stream to an SRT file."""
-    from twat_video.operations import extract_subtitles as _extract_subtitles  # noqa: PLC0415
-
-    result = _extract_subtitles(input_path, output_path, stream=stream, dry_run=dry_run)
-    if dry_run:
-        return " ".join(result.command)
-    return result.returncode
-
-
-def ken_burns(  # noqa: PLR0913
-    image_path: str,
-    output_path: str,
-    *,
-    duration: float = 5.0,
-    fps: int = 30,
-    zoom: float = 1.15,
-    dry_run: bool = False,
-) -> object:
-    """Create a Ken Burns pan/zoom video from a still image."""
-    from twat_video.operations import ken_burns as _ken_burns  # noqa: PLC0415
-
-    result = _ken_burns(
-        image_path, output_path, duration=duration, fps=fps, zoom=zoom, dry_run=dry_run
-    )
-    if dry_run:
-        return " ".join(result.command)
-    return result.returncode
-
-
-def grain(
-    input_path: str,
-    output_path: str,
-    *,
-    strength: int = 20,
-    dry_run: bool = False,
-) -> object:
-    """Add deterministic visual grain using ffmpeg noise filter."""
-    from twat_video.operations import add_grain  # noqa: PLC0415
-
-    result = add_grain(input_path, output_path, strength=strength, dry_run=dry_run)
-    if dry_run:
-        return " ".join(result.command)
-    return result.returncode
-
-
-def reverb(
-    input_path: str,
-    output_path: str,
-    *,
-    reverberance: float = 50.0,
-    dry_run: bool = False,
-) -> object:
-    """Add audio reverb through ffmpeg's aecho filter."""
-    from twat_video.operations import add_reverb  # noqa: PLC0415
-
-    result = add_reverb(
-        input_path, output_path, reverberance=reverberance, dry_run=dry_run
-    )
-    if dry_run:
-        return " ".join(result.command)
-    return result.returncode
-
-
-def concat(
-    output_path: str,
-    *input_paths: str,
-    max_gap: float = 0.5,
-    dry_run: bool = False,
-) -> object:
-    """Concatenate video clips in filename order.
-
-    Clips are assigned sequential time slots (0-1, 1-2, …) for gap validation.
-    Use --max-gap to control allowable gaps between clips (default 0.5 s).
-    """
-    from pathlib import Path  # noqa: PLC0415
-
-    from twat_video.operations import VideoClip, merge_by_gap  # noqa: PLC0415
-
-    clips = [
-        VideoClip(Path(p), float(i), float(i + 1)) for i, p in enumerate(input_paths)
-    ]
-    result = merge_by_gap(clips, output_path, max_gap=max_gap, dry_run=dry_run)
-    if dry_run:
-        return " ".join(result.command)
-    return result.returncode
-
-
-def probe(
-    path: str,
-    *,
-    dry_run: bool = False,
-) -> object:
-    """Return ffprobe metadata for a video file (JSON)."""
-    from twat_video.operations import probe_video  # noqa: PLC0415
-
-    return probe_video(path, dry_run=dry_run)
 
 
 def genai(
@@ -218,22 +72,47 @@ def genai(
     return generate_video(prompt, image=image, output_dir=output_dir)
 
 
-# Explicit allow-list — only what is actually implemented.
-COMMANDS: dict[str, object] = {
-    "version": _version,
-    "crop-scale": crop_scale,
-    "fps": fps,
-    "split": split,
-    "reverse": reverse,
-    "import-audio": import_audio,
-    "extract-subtitles": extract_subtitles,
-    "ken-burns": ken_burns,
-    "grain": grain,
-    "reverb": reverb,
-    "concat": concat,
+def probe(path: str, *, dry_run: bool = False) -> object:
+    """Return ffprobe metadata for a media file (JSON)."""
+    return ffprobe_json(path, dry_run=dry_run)
+
+
+# Verb -> library function. Entry points `twat-video-<verb>` follow this table.
+_FUNCTIONS: dict[str, Callable[..., Any]] = {
+    "version": version,
+    "crop-scale": transform.crop_scale,
+    "half": transform.half,
+    "mask-half": transform.mask_half,
+    "negate": transform.negate,
+    "fps": timing.change_fps,
+    "split": timing.split_segment,
+    "reverse": timing.reverse_video,
+    "shorten": timing.shorten,
+    "in-out": ramp.in_out,
+    "framedrop": sharpest.framedrop,
+    "split-parts": editing.split_parts,
+    "concat": editing.concat,
+    "merge-by-gap": editing.merge_by_gap,
+    "dub": audio.dub,
+    "dub-folder": audio.dub_folder,
+    "predub": audio.predub,
+    "reverb": room.reverb,
+    "grain": effects.grain,
+    "ken-burns": effects.ken_burns,
+    "images-to-video": frames.images_to_video,
+    "frame": frames.extract_frame,
+    "first-last": frames.first_last_frames,
+    "sample-frames": frames.sample_frames,
+    "apng": apng_export.apng,
+    "encode": encode.encode_video,
+    "extract-subtitles": subtitles.extract_subtitles,
+    "fix-srt": subtitles.fix_srt,
+    "match": similarity.match,
     "probe": probe,
     "genai": genai,
 }
+
+COMMANDS: dict[str, Callable[..., Any]] = {verb: _command(func) for verb, func in _FUNCTIONS.items()}
 
 
 def main() -> None:
@@ -241,70 +120,16 @@ def main() -> None:
     fire.Fire(COMMANDS, name="twat-video")
 
 
-# Per-leaf dashed-entry helpers.
-def cmd_version() -> None:
-    """Entry point: twat-video-version."""
-    fire.Fire(_version, name="twat-video-version")
+def _entry(verb: str) -> Callable[[], None]:
+    def run() -> None:
+        fire.Fire(COMMANDS[verb], name=f"twat-video-{verb}")
+
+    run.__doc__ = f"Entry point: twat-video-{verb}."
+    return run
 
 
-def cmd_crop_scale() -> None:
-    """Entry point: twat-video-crop-scale."""
-    fire.Fire(crop_scale, name="twat-video-crop-scale")
-
-
-def cmd_fps() -> None:
-    """Entry point: twat-video-fps."""
-    fire.Fire(fps, name="twat-video-fps")
-
-
-def cmd_split() -> None:
-    """Entry point: twat-video-split."""
-    fire.Fire(split, name="twat-video-split")
-
-
-def cmd_reverse() -> None:
-    """Entry point: twat-video-reverse."""
-    fire.Fire(reverse, name="twat-video-reverse")
-
-
-def cmd_import_audio() -> None:
-    """Entry point: twat-video-import-audio."""
-    fire.Fire(import_audio, name="twat-video-import-audio")
-
-
-def cmd_extract_subtitles() -> None:
-    """Entry point: twat-video-extract-subtitles."""
-    fire.Fire(extract_subtitles, name="twat-video-extract-subtitles")
-
-
-def cmd_ken_burns() -> None:
-    """Entry point: twat-video-ken-burns."""
-    fire.Fire(ken_burns, name="twat-video-ken-burns")
-
-
-def cmd_grain() -> None:
-    """Entry point: twat-video-grain."""
-    fire.Fire(grain, name="twat-video-grain")
-
-
-def cmd_reverb() -> None:
-    """Entry point: twat-video-reverb."""
-    fire.Fire(reverb, name="twat-video-reverb")
-
-
-def cmd_concat() -> None:
-    """Entry point: twat-video-concat."""
-    fire.Fire(concat, name="twat-video-concat")
-
-
-def cmd_probe() -> None:
-    """Entry point: twat-video-probe."""
-    fire.Fire(probe, name="twat-video-probe")
-
-
-def cmd_genai() -> None:
-    """Entry point: twat-video-genai."""
-    fire.Fire(genai, name="twat-video-genai")
+# `cmd_crop_scale` and friends, referenced by [project.scripts].
+globals().update({f"cmd_{verb.replace('-', '_')}": _entry(verb) for verb in COMMANDS})
 
 
 if __name__ == "__main__":
