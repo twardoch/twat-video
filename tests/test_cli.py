@@ -139,3 +139,14 @@ def test_negate_when_dash_filename_then_default_output(
     assert result.returncode == 0, result.stderr
     assert Path("-dash_neg.mp4").stat().st_size
     assert json.loads(_run("probe", "./-dash_neg.mp4").stdout)["streams"][0]["codec_type"] == "video"
+
+
+@pytest.mark.parametrize("seconds", [0.08, 1])
+def test_probe_when_mkv_has_no_video_duration_then_reports_unknown(tmp_path: Path, seconds: float) -> None:
+    from conftest import make_ramp
+
+    source = make_ramp(tmp_path / "long.mkv", seconds=seconds, audio_seconds=4)
+    data = json.loads(_run("probe", str(source)).stdout)
+    assert float(data["format"]["duration"]) >= 4
+    video = next(s for s in data["streams"] if s["codec_type"] == "video")
+    assert video["duration"] is None

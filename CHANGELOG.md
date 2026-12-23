@@ -66,6 +66,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep video and container duration separate. `probe` reports an unknown video duration as
+  `null`. `predub`, `match`, `sample-frames` and target-size encoding use displayed video timing.
+- Preserve colour tags and supported static HDR metadata across reverse chunks, frame dropping
+  and generated gaps. One-pass reversal uses the same colour settings.
+- Name image-folder outputs from the supplied directory, including symlinks. Handle `.` and
+  `..` when deriving a default name for `ken-burns`.
 - Protect input aliases, including hard links and case variants. Render to a temporary
   sibling so a failed overwrite preserves the previous file. Create missing output folders.
 - Use displayed frames for splits, sampling, fades and last-frame extraction. `probe` prints valid JSON without counting frames.

@@ -142,7 +142,8 @@ def ken_burns(
     else:
         images = [source]
         shots = [Shot(source, duration or 5.0, (1.0, zoom))]
-    output = output_path or source.with_name(f"{source.stem}_kenburns.mp4")
+    base = source.resolve() if source.name in {"", ".."} else source
+    output = output_path or base.with_name(f"{base.stem}_kenburns.mp4")
     args = ken_burns_args(shots, fps=fps, width=width, height=height, audio=audio, audio_duration=audio_duration)
     inputs = [*images, audio] if audio else images
     return render(args, output, inputs=inputs, overwrite=overwrite, dry_run=dry_run)

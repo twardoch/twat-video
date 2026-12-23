@@ -36,13 +36,20 @@ class MediaInfo:
 
     width: int
     height: int
-    duration: float
+    duration: float | None  # video stream only, never the container
     fps: float
     has_video: bool
     has_audio: bool
     audio_codec: str = ""
     frames: int = 0
     audio_duration: float = 0.0  # the sound's own length, for audio sources
+
+    def require_duration(self) -> float:
+        """Return a usable picture duration or fail before computing with it."""
+        if self.duration is None or self.duration <= 0:
+            msg = "cannot determine video stream duration"
+            raise RuntimeError(msg)
+        return self.duration
 
 
 def run_command(command: Sequence[str], *, dry_run: bool = False) -> CommandResult:
@@ -92,9 +99,13 @@ def render(
     return replace(result, command=[*result.command[:-1], file_arg(target)], outputs=(target,))
 
 
-def ffprobe_json(path: str | Path, *, dry_run: bool = False) -> dict[str, Any] | CommandResult:
+def ffprobe_json(
+    path: str | Path, *, dry_run: bool = False, first_frame: bool = False
+) -> dict[str, Any] | CommandResult:
     """Probe a media file with ffprobe and return parsed JSON metadata."""
     command = ["ffprobe", "-hide_banner", "-v", "error", "-show_format", "-show_streams", "-of", "json", file_arg(path)]
+    if first_frame:
+        command[-1:-1] = ["-read_intervals", "%+#1", "-show_entries", "frame=stream_index:frame_side_data"]
     result = run_command(command, dry_run=dry_run)
     if dry_run:
         return result
@@ -120,6 +131,21 @@ def _rate(value: str) -> float:
     return float(top) / float(bottom or 1) if float(bottom or 1) else 0.0
 
 
+def video_duration(stream: dict[str, Any], data: dict[str, Any]) -> float | None:
+    """Reject the container duration ffprobe can infer for short Matroska tracks."""
+    duration = stream.get("duration")
+    if duration is None or duration in {"N/A", ""}:
+        return None
+    container = data.get("format", {})
+    if (
+        "matroska" in container.get("format_name", "")
+        and duration == container.get("duration")
+        and any(s.get("codec_type") == "audio" for s in data["streams"])
+    ):
+        return None
+    return float(duration)
+
+
 def parse_media_info(data: dict[str, Any]) -> MediaInfo:
     """Turn `ffprobe -show_format -show_streams` JSON into a MediaInfo."""
     streams = data.get("streams", [])
@@ -128,9 +154,6 @@ def parse_media_info(data: dict[str, Any]) -> MediaInfo:
     rate = _rate(video.get("avg_frame_rate", "0/1")) if video else 0.0
     declared = (video or {}).get("nb_frames")
     frames = int(declared) if declared and declared != "N/A" else 0
-    duration = float((video or {}).get("duration") or data.get("format", {}).get("duration") or 0)
-    if video and frames and rate and not video.get("duration"):
-        duration = frames / rate
     width = int(video["width"]) if video else 0
     height = int(video["height"]) if video else 0
     rotation = sum(int(side.get("rotation", 0)) for side in (video or {}).get("side_data_list", []))
@@ -139,7 +162,7 @@ def parse_media_info(data: dict[str, Any]) -> MediaInfo:
     return MediaInfo(
         width=width,
         height=height,
-        duration=duration,
+        duration=video_duration(video, data) if video else None,
         fps=rate,
         frames=frames,
         has_video=video is not None,
@@ -147,6 +170,26 @@ def parse_media_info(data: dict[str, Any]) -> MediaInfo:
         audio_duration=float((audio or {}).get("duration") or data.get("format", {}).get("duration") or 0),
         audio_codec=(audio or {}).get("codec_name", ""),
     )
+
+
+def _display_span(path: str | Path, fps: float) -> tuple[int, float | None]:
+    """Count displayed frames and time their span, including variable-rate gaps."""
+    result = run_command([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "frame=best_effort_timestamp_time,duration_time,pkt_duration_time:frame_side_data=",
+        "-of", "csv=p=0", file_arg(path),
+    ])  # fmt: skip
+    rows = result.stdout.splitlines()
+    if not rows:
+        return 0, None
+    first = rows[0].partition(",")[0]
+    last, _, length = rows[-1].partition(",")
+    if "N/A" in (first, last):
+        return len(rows), len(rows) / fps if fps else None
+    tail = float(length) if length and length != "N/A" else 0
+    if not tail and fps:
+        tail = 1 / fps
+    return len(rows), float(last) - float(first) + tail if tail else None
 
 
 def media_info(path: str | Path, *, exact: bool = False) -> MediaInfo:
@@ -158,6 +201,6 @@ def media_info(path: str | Path, *, exact: bool = False) -> MediaInfo:
     assert isinstance(data, dict)  # noqa: S101  # not a dry run
     info = parse_media_info(data)
     if exact and info.has_video:
-        frames = count_frames(path)
-        return replace(info, frames=frames, duration=frames / info.fps if info.fps else info.duration)
+        frames, duration = _display_span(path, info.fps)
+        return replace(info, frames=frames, duration=duration)
     return info

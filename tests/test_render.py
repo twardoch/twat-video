@@ -89,6 +89,31 @@ def test_images_to_video_when_folder_has_special_chars_then_literal(
     assert media_info(tmp_path / f"{name}.mp4").frames == 2
 
 
+def test_images_to_video_when_folder_is_symlink_then_output_beside_link(
+    tmp_path: Path, clips: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "deep" / "real"
+    video.extract_frame(clips["sound"], folder / "still.png")
+    (tmp_path / "linkdir").symlink_to(folder, target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+    video.images_to_video("linkdir")
+    assert not (folder.parent / "real.mp4").exists()
+    assert media_info(tmp_path / "linkdir.mp4").frames == 1
+
+
+@pytest.mark.parametrize("relative", [".", ".."])
+def test_ken_burns_when_dot_folder_then_output_beside_folder(
+    tmp_path: Path, clips: dict, monkeypatch: pytest.MonkeyPatch, relative: str
+) -> None:
+    folder = tmp_path / "stills"
+    video.extract_frame(clips["sound"], folder / "still.png")
+    child = folder / "child"
+    child.mkdir()
+    monkeypatch.chdir(folder if relative == "." else child)
+    video.ken_burns(relative, duration=1, size="160x120")
+    assert media_info(tmp_path / "stills_kenburns.mp4").frames == 30
+
+
 def test_target_size_when_audio_copy_then_error(clips: dict) -> None:
     with pytest.raises(ValueError, match="copy"):
         video.encode_video(clips["sound"], target_size=1, audio="copy", dry_run=True)

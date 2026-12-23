@@ -127,6 +127,16 @@ def test_encode_video_when_target_size_then_fits(tmp_path: Path, clips: dict, co
     assert (tmp_path / "t.mp4").stat().st_size < 0.1 * 1024 * 1024
 
 
+def test_encode_video_when_discarding_long_mkv_audio_then_budgets_for_picture(tmp_path: Path) -> None:
+    from conftest import make_ramp
+
+    source = make_ramp(tmp_path / "long.mkv", seconds=1, audio_seconds=4)
+    passes = encode_video(source, codec="h264", target_size=1, audio="none", dry_run=True)
+    assert isinstance(passes, list)
+    for result in passes:
+        assert result.command[result.command.index("-b:v") + 1] == f"{video_bitrate(1, 1, 0)}k"
+
+
 def test_encode_helpers_when_edge_values_then_checked() -> None:
     assert video_bitrate(10, 60, 128) == 1242
     assert audio_args("auto", "aac", "96k") == ["-c:a", "copy"]
@@ -225,6 +235,17 @@ def test_match_when_visual_match_then_renamed_without_clobbering(tmp_path: Path,
     assert (source / "clip7.mp4").exists()
     match(source, refs)
     assert [p.name for p in source.iterdir()] == ["pattern.mp4"]
+
+
+def test_match_when_mkv_audio_outlasts_picture_then_renames(tmp_path: Path) -> None:
+    from conftest import make_ramp
+
+    refs = tmp_path / "refs"
+    refs.mkdir()
+    make_ramp(tmp_path / "long.mkv", seconds=1, audio_seconds=4)
+    make_ramp(refs / "pattern.mp4", seconds=1, audio_seconds=1)
+    match(tmp_path, refs)
+    assert (tmp_path / "pattern.mkv").exists()
 
 
 def test_match_when_unreadable_then_warns_and_skips(tmp_path: Path, clips: dict) -> None:

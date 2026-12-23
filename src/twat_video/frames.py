@@ -27,8 +27,9 @@ def images_to_video(
     if not images and not dry_run:
         msg = f"no {pattern} images in {folder}"
         raise FileNotFoundError(msg)
-    output = output_path or Path(f"{folder.resolve()}.mp4")
-    image_glob = Path(glob.escape(str(folder.absolute()))) / pattern
+    base = folder.resolve() if folder.name == ".." else folder.absolute()
+    output = output_path or Path(f"{base}.mp4")
+    image_glob = Path(glob.escape(str(base))) / pattern
     args = [
         "-framerate", f"{fps:g}", "-pattern_type", "glob", "-i", str(image_glob),
         "-vf", EVEN_SIZE, "-c:v", "libx264", "-crf", str(crf),
@@ -95,7 +96,7 @@ def sample_frames(
         raise ValueError(msg)
     source = Path(input_path)
     folder = Path(output_dir) if output_dir else source.parent
-    duration = media_info(source, exact=True).duration
+    duration = media_info(source, exact=True).require_duration()
     targets = [folder / f"{source.stem}-{i:02d}.{ext}" for i in range(1, count + 1)]
     for target in targets:
         check_output(target, [source], overwrite=overwrite)

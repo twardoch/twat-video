@@ -25,6 +25,17 @@ def test_predub_when_audio_longer_then_video_stretched(tmp_path: Path, clips: di
     assert result.command[result.command.index("-crf") + 1] == "18"
 
 
+def test_predub_when_old_mkv_audio_outlasts_picture_then_retimes_all_frames(tmp_path: Path, clips: dict) -> None:
+    from conftest import make_ramp
+
+    source = make_ramp(tmp_path / "long.mkv", seconds=1, audio_seconds=4)
+    output = tmp_path / "dub.mp4"
+    predub(source, clips["tone"], output)
+    info = media_info(output)
+    assert info.duration == pytest.approx(2, abs=0.1)
+    assert info.frames == 25
+
+
 def test_dub_folder_when_names_match_then_one_output_each(tmp_path: Path, clips: dict) -> None:
     source, target = tmp_path / "in", tmp_path / "out"
     source.mkdir()

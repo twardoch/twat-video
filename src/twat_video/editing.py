@@ -9,6 +9,7 @@ from pathlib import Path
 
 from twat.common.files import check_output
 
+from twat_video.color import VideoColor, color_info
 from twat_video.ffmpeg import EVEN_SIZE, CommandResult, MediaInfo, count_frames, file_arg, media_info, render
 from twat_video.transform import color_hex
 
@@ -76,6 +77,7 @@ def concat_graph(
     hold: float = 0.0,
     gap: float = 0.0,
     color: str = "000000",
+    frame_filter: str = "",
 ) -> tuple[str, bool]:
     """A filter graph joining clips at the first clip's size and frame rate.
 
@@ -99,7 +101,7 @@ def concat_graph(
             video += f",tpad=start_mode=clone:start_duration={hold:g}:stop_mode=clone:stop_duration={hold:g}"
         if gap > 0:
             video += f",tpad=start_mode=add:start_duration={gap:g}:stop_mode=add:stop_duration={gap:g}:color=0x{color}"
-        chains.append(f"{video}[v{i}]")
+        chains.append(f"{video}{frame_filter}[v{i}]")
         labels += f"[v{i}]"
         if not audio:
             continue
@@ -169,12 +171,16 @@ def _join(
     dry_run: bool,
 ) -> CommandResult:
     check_output(output, inputs, overwrite=overwrite)
-    infos = [media_info(path) for path in inputs]
+    first, signal = color_info(inputs[0]) if gap > 0 else (media_info(inputs[0]), VideoColor())
+    infos = [first, *(media_info(path) for path in inputs[1:])]
     if not trims and any(info.has_audio for info in infos):
         infos = [replace(info, frames=count_frames(path)) for path, info in zip(inputs, infos, strict=True)]
-    graph, audio = concat_graph(infos, trims, hold=hold, gap=gap, color=color_hex(color))
+    graph, audio = concat_graph(
+        infos, trims, hold=hold, gap=gap, color=color_hex(color), frame_filter=signal.frame_filter
+    )
     args = [part for path in inputs for part in ("-i", str(path))]
-    args += ["-filter_complex", graph, "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p"]
+    args = [*signal.hdr, *args, "-filter_complex", graph, "-map", "[v]"]
+    args += ["-c:v", "libx264", "-pix_fmt", "yuv420p", *signal.tags, *signal.x264_args()]
     if audio:
         args += ["-map", "[a]", "-c:a", "aac"]
     return render(args, output, inputs=inputs, overwrite=overwrite, dry_run=dry_run)

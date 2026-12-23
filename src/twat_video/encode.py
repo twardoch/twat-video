@@ -105,8 +105,8 @@ def encode_video(
     source = Path(input_path)
     output = Path(output_path or source.with_name(f"{source.stem}_{codec}.mp4"))
     check_output(output, [source], overwrite=overwrite)
-    probed = source.is_file()
-    info = media_info(source) if probed or target_size is not None else None
+    sizing = target_size is not None
+    info = media_info(source, exact=sizing) if sizing or source.is_file() else None
     sound = audio_args(audio, info.audio_codec if info else "", audio_bitrate)
     head = ["-i", str(source), "-map", "0:v:0", "-map", "0:a:0?"]
     tail = [*sound, "-movflags", "+faststart"]
@@ -114,7 +114,7 @@ def encode_video(
     if target_size is not None:
         assert info is not None  # noqa: S101
         kbps = int(str(audio_bitrate).rstrip("kK")) if info.has_audio and audio != "none" else 0
-        bitrate = video_bitrate(target_size, info.duration, kbps)
+        bitrate = video_bitrate(target_size, info.require_duration(), kbps)
         if info.has_audio and audio != "none":
             tail = ["-c:a", "aac", "-b:a", audio_bitrate, "-movflags", "+faststart"]
     args = [*head, *video_args(preset, bitrate=bitrate), *tail]

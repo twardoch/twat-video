@@ -28,3 +28,30 @@ adjacent, numbered outputs as other splits.
 
 With the host checkout, `PYTHONPATH="../../../src:src" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q` passed 186 tests in 33.17 s on Python 3.14.
 Both uvx Ruff gates and mypy passed. Offline `uvx hatch test` stopped before collection because the cache only offers twat through 2.7.21. N8 remains with the host.
+
+## Task 10 re-review 2
+
+P1 and P2 share a duration fix. A two-frame MKV with four seconds of sound
+reported 4.023 seconds even in the video stream field. Fast probing now
+reports the ambiguous length as unknown. Exact probing measured 0.08 seconds
+and included a one-second timestamp gap in a variable-rate clip. The four
+duration consumers are `predub`, `match`, `sample-frames` and `encode --target-size`.
+
+For P3, ffprobe comparisons covered range, primaries, transfer, matrix and
+chroma location for BT.709, BT.601 and HLG in both reversal paths. PQ tests
+also compared mastering display and content light data. The same loss affected
+`framedrop` and the generated opening frame in `merge-by-gap`, which uses
+the first clip's colour settings. The other video filters, splits, joins,
+retiming and H.265 encoding retained the tags in local checks.
+
+P4 covered a named symlink for `images-to-video` and dot directories for
+`ken-burns`. File-based defaults already use the input spelling.
+
+With the host checkout on `PYTHONPATH`, `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q`
+passed 208 tests on Python 3.13 and FFmpeg 9.1. All 22 new cases also passed
+on FFmpeg 7.0. An additional 7.0 check reproduced the existing
+`test_displayed_frames_after_split` failure on both the working tree and
+`e991ea5` (19 frames across parts for a 17-frame segment).
+Both uvx Ruff gates passed on 28 files and mypy passed on the source tree.
+Offline `uvx hatch test` stopped before collection because the cache only
+has twat through 2.7.21 and the project requires 3.0.0 or later.

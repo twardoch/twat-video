@@ -9,6 +9,7 @@ from pathlib import Path
 from twat.common.files import check_output
 
 from twat_video import ffmpeg
+from twat_video.color import VideoColor, color_info
 from twat_video.ffmpeg import EVEN_SIZE, CommandResult, count_frames, media_info, render  # noqa: F401  # re-export count_frames
 from twat_video.transform import default_output
 
@@ -74,16 +75,16 @@ def _timeline(source: Path, fps: float) -> tuple[int, bool]:
     return len(pts), regular
 
 
-def _reverse_filter(ext: str) -> list[str]:
+def _reverse_filter(ext: str, color: VideoColor) -> list[str]:
     args = ["-map", "0:v:0", "-vf", f"reverse,{EVEN_SIZE}", "-fps_mode", "passthrough"]
     if ext == ".gif":
         return args
     encoder = ["-c:v", "libvpx-vp9"] if ext == ".webm" else [
         "-c:v", "libx264", "-preset", "fast",
-        "-tune", "film", "-x264-params", "aq-mode=3:aq-strength=0.8:deblock=-1,-1",
+        "-tune", "film", *color.x264_args("aq-mode=3:aq-strength=0.8:deblock=-1,-1"),
         "-g", "24", "-keyint_min", "12", "-bf", "3", "-b_strategy", "2", "-refs", "4",
     ]  # fmt: skip
-    return [*args, *encoder, "-crf", "8", "-pix_fmt", "yuv420p"]
+    return [*args, *encoder, "-crf", "8", "-pix_fmt", "yuv420p", *color.tags]
 
 
 def reverse_video(
@@ -102,16 +103,16 @@ def reverse_video(
     output = Path(output_path or default_output(input_path, "-rev"))
     check_output(output, [input_path], overwrite=overwrite)
     source, ext = Path(input_path), output.suffix.lower()
-    info = None if dry_run and not source.is_file() else media_info(source)
+    info, color = (None, VideoColor()) if dry_run and not source.is_file() else color_info(source)
     total, regular = _timeline(source, info.fps) if info else (0, True)
     step = max(1, int(chunk * info.fps)) if info else 1
-    video = _reverse_filter(ext)
+    video = _reverse_filter(ext, color)
     audio = not no_audio and ext != ".gif" and (info is None or info.has_audio)
     if not regular or ".gif" in {source.suffix.lower(), ext}:
         warnings.warn("Reversing in one pass, the entire video must fit in memory", RuntimeWarning, stacklevel=2)
         step = total
     if total <= step:
-        args = ["-i", str(source), *video]
+        args = [*color.hdr, "-i", str(source), *video]
         if audio:
             args += ["-map", "0:a:0?", "-af", "areverse"]
         return render(args, output, inputs=[source], expected_frames=total, overwrite=overwrite, dry_run=dry_run)
@@ -130,7 +131,8 @@ def reverse_video(
         parts = [work / f"{i}{suffix}" for i in range(len(cuts), -1, -1)]
         preview = [split]
         for part in parts:
-            result = render(["-i", str(part.with_suffix(".nut")), *video], part, dry_run=dry_run)
+            args = [*color.hdr, *color.tags, "-i", str(part.with_suffix(".nut")), *video]
+            result = render(args, part, dry_run=dry_run)
             if dry_run:
                 preview.append(result)
         if not dry_run:

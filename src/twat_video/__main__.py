@@ -10,6 +10,7 @@ from typing import Any
 from twat.common.cli import run_cli
 
 import twat_video as video
+from twat_video.ffmpeg import video_duration
 
 
 def _show(result: object) -> object:
@@ -46,7 +47,13 @@ def genai(prompt: str, *, image: str | None = None, output_dir: str = "generated
 def probe(path: str, *, dry_run: bool = False) -> str | video.CommandResult:
     """Print ffprobe metadata as JSON."""
     result = video.ffprobe_json(path, dry_run=dry_run)
-    return json.dumps(result) if isinstance(result, dict) else result
+    if isinstance(result, video.CommandResult):
+        return result
+    for stream in result.get("streams", []):
+        if stream.get("codec_type") == "video" and video_duration(stream, result) is None:
+            stream["duration"] = None
+            stream.pop("duration_ts", None)
+    return json.dumps(result)
 
 
 # Verb -> library function. Entry points `twat-video-<verb>` follow this table.

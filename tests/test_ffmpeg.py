@@ -58,6 +58,20 @@ def test_parse_media_info_when_rotated_then_swaps_size() -> None:
     assert info.fps == pytest.approx(29.97, abs=0.01)
 
 
+@pytest.mark.parametrize("seconds", [0.08, 1])
+def test_media_info_when_audio_outlasts_mkv_picture_then_duration_requires_exact(
+    tmp_path: Path, seconds: float
+) -> None:
+    from conftest import make_ramp
+
+    from twat_video.ffmpeg import media_info
+
+    source = make_ramp(tmp_path / "long.mkv", seconds=seconds, audio_seconds=4)
+    assert media_info(source, exact=True).duration == pytest.approx(seconds)
+    with patch("twat_video.ffmpeg._display_span", side_effect=AssertionError("fast probe decoded video")):
+        assert media_info(source).duration is None
+
+
 @pytest.mark.parametrize("kind", ["hardlink", "case"])
 def test_overwrite_when_alias_then_preserves_input(tmp_path: Path, clips: dict, kind: str) -> None:
     source = tmp_path / "own.mp4"
@@ -135,3 +149,19 @@ def test_images_to_video_when_output_aliases_image_then_refused(tmp_path: Path, 
     target.hardlink_to(source)
     with pytest.raises(ValueError, match="also an input"):
         images_to_video(tmp_path, target, overwrite=True)
+
+
+def test_media_info_when_variable_rate_then_counts_the_timestamp_gap(tmp_path: Path) -> None:
+    import subprocess
+
+    from twat_video.ffmpeg import media_info
+
+    source = tmp_path / "variable.mkv"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=64x64:r=25:d=1",
+        "-f", "lavfi", "-i", "sine=d=4", "-vf", r"setpts=PTS+gte(N\,12)*1/TB",
+        "-fps_mode", "vfr", "-c:v", "libx264", "-c:a", "aac", str(source),
+    ], check=True)  # fmt: skip
+    info = media_info(source, exact=True)
+    assert info.frames == 25
+    assert info.duration == pytest.approx(2)

@@ -19,7 +19,10 @@ def mux_args(
 ) -> list[str]:
     """Picture from the first file, sound from the second."""
     args = ["-i", str(video_path), "-i", str(audio_path), "-map", "0:v:0", "-map", "1:a:0"]
-    args += ["-vf", f"{video_filter},{EVEN_SIZE}", "-crf", "18"] if video_filter else ["-c:v", "copy"]
+    if video_filter:
+        args += ["-vf", f"{video_filter},{EVEN_SIZE}", "-fps_mode", "passthrough", "-crf", "18"]
+    else:
+        args += ["-c:v", "copy"]
     args += ["-c:a", "aac", "-b:a", "192k"]
     return [*args, "-shortest"] if shortest else args
 
@@ -85,10 +88,11 @@ def predub(
     dry_run: bool = False,
 ) -> CommandResult:
     """Retime the video to the length of the new audio, then use that audio."""
-    video = media_info(video_path).duration
+    info = media_info(video_path, exact=True)
+    video = info.require_duration()
     audio = media_info(audio_path).audio_duration
-    if video <= 0 or audio <= 0:
-        msg = "both inputs need a known duration"
+    if audio <= 0:
+        msg = "audio needs a known duration"
         raise ValueError(msg)
     args = mux_args(video_path, audio_path, video_filter=f"setpts={audio / video:.8g}*PTS")
     output = output_path or default_output(video_path, "_predub")
