@@ -229,3 +229,14 @@ def test_probe_when_mkv_has_no_video_duration_then_reports_unknown(tmp_path: Pat
     assert float(data["format"]["duration"]) >= 4
     video = next(s for s in data["streams"] if s["codec_type"] == "video")
     assert video["duration"] is None
+
+
+def test_batch_when_two_inputs_share_outputs_then_keep_the_first(tmp_path: Path, clips: dict) -> None:
+    folder = tmp_path / "clips"
+    folder.mkdir()
+    for name, clip in (("a.mov", "silent"), ("a.mp4", "sound")):
+        (folder / name).write_bytes(clips[clip].read_bytes())
+    result = _run("first-last", str(folder), str(tmp_path / "stills"), "--overwrite")
+    assert result.returncode == 1
+    assert "already belongs to" in result.stderr and "1 inputs failed" in result.stderr
+    assert sorted(p.name for p in (tmp_path / "stills").iterdir()) == ["a-0.png", "a-n.png"]

@@ -51,17 +51,20 @@ def _folder(func: Callable[..., Any], *args: Any, **kwargs: Any) -> object:
     dry_run = options.pop("dry_run", False)
     overwrite = options.get("overwrite", False)
     failures = 0
+    claimed: dict[str, Path] = {}
     for source in inputs:
         try:
-            # Preview replacements first because an output may alias another input.
-            result = func(source, dry_run=dry_run or overwrite, **options)
-            if overwrite:
-                for step in result if isinstance(result, list) else [result]:
-                    for target in step.outputs:
-                        if target.exists():
-                            check_output(target, inputs, overwrite=True)
-                if not dry_run:
-                    result = func(source, **options)
+            # Preview first: an output may alias another input or belong to an earlier one.
+            result = func(source, dry_run=True, **options)
+            for step in result if isinstance(result, list) else [result]:
+                for target in step.outputs:
+                    if (owner := claimed.setdefault(str(target).casefold(), source)) != source:
+                        msg = f"{target} already belongs to {owner}"
+                        raise ValueError(msg)
+                    if overwrite and target.exists():
+                        check_output(target, inputs, overwrite=True)
+            if not dry_run:
+                result = func(source, **options)
         except (OSError, ValueError, RuntimeError) as exc:
             failures += 1
             sys.stderr.write(f"Error: {source}: {exc}\n")
