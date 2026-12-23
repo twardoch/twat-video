@@ -31,7 +31,7 @@ email = "adam+github@twardoch.com"
 reverb = ["pedalboard>=0.9", "numpy>=1.26"]
 similarity = ["numpy>=1.26"]
 image = ["numpy>=1.26", "pillow>=10.1"]
-genai = ["twat-genai[all]>=3.0.0"]
+genai = ["twat-genai[all]>=3.0.1"]
 all = ["twat-video[genai,image,reverb,similarity]"]
 
 [project.urls]

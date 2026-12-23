@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-23
+
 ### Added
 
 - `grain` picks a preset from the picture when `--preset` is omitted, and `grain-info`
@@ -52,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `src_docs/index.md`: replaced font-organizer content with twat-video documentation
   covering API, CLI, and twat ecosystem role.
 - Added `src_docs/api.md` with mkdocstrings directives for the three public modules.
+- The `genai` extra requires `twat-genai` 3.0.1, which fixes lost and mismatched generation jobs.
 
 ## [3.0.0]
 
