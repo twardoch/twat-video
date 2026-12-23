@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.2] - 2026-12-23
+
 ### Fixed
 
 - `encode --compare` no longer rejects a clip that was cut, without re-encoding, inside a frame that
