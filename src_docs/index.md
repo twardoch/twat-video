@@ -1,99 +1,75 @@
+<!-- this_file: src_docs/index.md -->
 # twat-video
 
-`twat-video` is the video domain plugin for the [`twat`](https://github.com/twardoch/twat) ecosystem. It provides reusable, testable ffmpeg command wrappers and a thin adapter layer for AI video generation via `twat_genai`.
+FFmpeg-based video tools for the [twat](https://pypi.org/project/twat/) plugin ecosystem: one command per chore, instead of another half-remembered `ffmpeg` incantation.
 
-## Role in the twat ecosystem
+Needs `ffmpeg` and `ffprobe` on `PATH`, and Python 3.12 or later.
 
-The `twat` framework discovers plugins by the `twat.plugins` entry-point group. `twat-video` registers under the `video` key, making its helpers available to any code that loads the twat plugin registry.
-
-## Requirements
-
-- Python 3.10+
-- `ffmpeg` and `ffprobe` on `PATH` for real media processing (tests use `dry_run=True` and do not require them)
-
-## Installation
+## Install
 
 ```bash
-pip install twat-video
+uv pip install twat-video            # core: only `fire`
+uv pip install 'twat-video[all]'     # every extra
 ```
 
-## Python API
+| Extra | Adds | Needed for |
+|---|---|---|
+| `image` | numpy, Pillow | `framedrop`, `apng` |
+| `reverb` | pedalboard, numpy | `reverb` |
+| `similarity` | numpy | `match` |
+| `genai` | twat-genai | `genai` |
+
+## Use
+
+```bash
+twat-video crop-scale in.mp4 out.mp4 --scale 1280x --crop 4:3
+twat-video encode in.mov --codec h265 --target-size 20
+twat-video concat all.mp4 a.mp4 b.mp4 --window 12
+twat-video dub clip.mp4 voice.wav
+twat-video-reverse clip.mp4          # every verb also has its own script
+```
+
+Every verb accepts `--help`. FFmpeg verbs accept `--dry-run`, which prints the command instead of running it. **Existing files are never replaced** unless you pass `--overwrite`.
+
+| Verb | What it does |
+|---|---|
+| `crop-scale` | Scale and/or crop: pixels, percentages, ratios, side paddings |
+| `half` | Halve both dimensions, optionally sharpening |
+| `mask-half` | Paint or crop away the left or right half |
+| `negate` | Invert colours |
+| `fps` | Change frame rate; `--retime` keeps every frame and changes speed |
+| `split` | Extract one segment (`--start`, `--duration`) without re-encoding |
+| `split-parts` | Frame-exact pieces by `--parts`, `--seconds` or `--frames` |
+| `shorten` | Keep the first N frames |
+| `reverse` | Play backwards; `--chunk` for long videos |
+| `in-out` | Fades and speed ramps |
+| `framedrop` | Keep the sharpest frames of each window |
+| `concat` | Glue clips; `--window` finds the smoothest joint |
+| `merge-by-gap` | Merge clips or a folder with held frames and solid gaps |
+| `dub` | Replace the audio |
+| `dub-folder` | Dub every file named after a source file |
+| `predub` | Retime the video to the new audio, then dub |
+| `reverb` | Room reverb and audio delay |
+| `grain` | Film grain presets 1 to 4 |
+| `ken-burns` | Pan and zoom over an image or a folder of images |
+| `images-to-video` | Image folder to H.264 |
+| `frame` | Save one frame |
+| `first-last` | Save the first and last frames |
+| `sample-frames` | Save N evenly spaced frames |
+| `apng` | Looping 1, 2 or 4-bit APNG |
+| `encode` | h265, h264 or av1 by CRF or target size (MiB) |
+| `extract-subtitles` | Text subtitle tracks to SRT, `--lang en,fr` |
+| `fix-srt` | Repair overlapping or too-short cues |
+| `match` | Rename videos after their visually closest reference |
+| `probe` | ffprobe metadata as JSON |
+| `genai` | Generate a video through `twat_genai` |
+| `version` | Print the version |
+
+## From Python
 
 ```python
-from twat_video import (
-    crop_scale,
-    change_fps,
-    split_segment,
-    reverse_video,
-    merge_by_gap,
-    import_audio,
-    extract_subtitles,
-    repair_srt_text,
-    add_grain,
-    add_reverb,
-    ken_burns,
-    probe_video,
-    VideoClip,
-)
+from twat_video import crop_scale, encode_video
 
-# Crop and scale in one pass
-crop_scale("input.mp4", "square.mp4", crop="1080:1080:420:0", scale="720:720")
-
-# Extract a segment without re-encoding
-split_segment("input.mp4", "clip.mp4", start=12.5, duration=4.0)
-
-# Replace audio track
-import_audio("silent.mp4", "voice.wav", "dubbed.mp4")
-
-# Concatenate ordered clips
-from pathlib import Path
-clips = [VideoClip(Path("a.mp4"), 0.0, 10.0), VideoClip(Path("b.mp4"), 10.0, 20.0)]
-merge_by_gap(clips, "merged.mp4", max_gap=1.0)
+crop_scale("in.mp4", "out.mp4", scale="50%x", crop="1:1")
+encode_video("in.mov", codec="av1", crf=32)
 ```
-
-All functions accept a `dry_run=True` keyword argument that returns the constructed `CommandResult` without invoking ffmpeg — useful for testing and previewing commands.
-
-## CLI
-
-```bash
-python -m twat_video --help
-python -m twat_video version
-
-# Dry-run examples (no ffmpeg required)
-python -m twat_video crop-scale in.mp4 out.mp4 --crop 1080:1080:420:0 --dry-run
-python -m twat_video fps in.mp4 out.mp4 24 --dry-run
-python -m twat_video split in.mp4 clip.mp4 --start 1.5 --duration 3 --dry-run
-python -m twat_video reverse in.mp4 rev.mp4 --dry-run
-python -m twat_video import-audio silent.mp4 voice.wav dubbed.mp4 --dry-run
-python -m twat_video ken-burns still.png out.mp4 --duration 5 --zoom 1.2 --dry-run
-python -m twat_video grain in.mp4 out.mp4 --strength 30 --dry-run
-python -m twat_video reverb in.mp4 out.mp4 --reverberance 75 --dry-run
-python -m twat_video concat out.mp4 a.mp4 b.mp4 c.mp4 --dry-run
-python -m twat_video probe video.mp4
-```
-
-## Available commands
-
-| Command             | Description                              |
-| ------------------- | ---------------------------------------- |
-| `version`           | Print installed version                  |
-| `crop-scale`        | Crop and/or scale video                  |
-| `fps`               | Change frame rate                        |
-| `split`             | Extract a time segment                   |
-| `reverse`           | Reverse frames (and optionally audio)    |
-| `import-audio`      | Replace/import audio track               |
-| `extract-subtitles` | Extract subtitle stream to SRT           |
-| `ken-burns`         | Pan/zoom slideshow from still image      |
-| `grain`             | Add film grain                           |
-| `reverb`            | Add audio reverb                         |
-| `concat`            | Concatenate clips in order               |
-| `probe`             | Show ffprobe metadata                    |
-| `genai`             | Generate video via twat_genai (optional) |
-
-## AI video boundary
-
-`generate_video()` is a narrow adapter. It imports `twat_genai` at runtime and delegates to `twat_genai.generate_video` — no provider SDKs are bundled. Install `twat-genai` and configure a video provider separately.
-
-## API reference
-
-See the [API Reference](api.md) for full module documentation.

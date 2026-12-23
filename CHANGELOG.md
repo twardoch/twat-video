@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0]
+
+### Added
+
+- Verbs ported from personal video scripts: `half`, `mask-half`, `negate`, `shorten`, `in-out`,
+  `framedrop`, `split-parts`, `merge-by-gap`, `dub`, `dub-folder`, `predub`, `images-to-video`,
+  `frame`, `first-last`, `sample-frames`, `apng`, `encode`, `fix-srt`, `match`.
+- Extras `image`, `reverb`, `similarity`, `genai`, `all`.
+- Render tests on synthetic clips.
+
+### Changed
+
+- Python 3.12 or later. The only core dependency is `fire`.
+- No verb replaces an existing file without `--overwrite`.
+- `crop-scale` takes geometry specs (pixels, %, ratios, side paddings), not raw FFmpeg filters.
+- `concat` scales to the first clip, accepts silent clips and can match frames with `--window`.
+- `fps` and `reverse` handle silent input; `fps` gained `--retime`.
+- `reverb` uses pedalboard room reverb and presets instead of `aecho`.
+- `extract-subtitles` writes every text track with language-tagged names.
+- `ken-burns` also builds slideshows from a folder.
+- `grain` takes presets.
+
+### Removed
+
+- `import-audio` (use `dub`), `--max-gap`, `VideoClip`, `repair_srt_text`, `twat_video.operations`.
+- The `twat` runtime dependency, developer extras, font-organizer test stubs, old scripts and agent files.
+
 ## [Unreleased]
 
 ### Fixed
