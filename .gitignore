@@ -46,3 +46,6 @@ _private/
 private/
 llms.txt
 *.log
+
+# Libraries are tested against current releases
+uv.lock
