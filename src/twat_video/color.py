@@ -90,5 +90,12 @@ def _color_options(stream: dict[str, Any], frame: dict[str, Any]) -> VideoColor:
     }
     # Encoders can take transfer and primaries from the first filtered frame even with explicit output flags.
     params = [f"{flag[1:]}={options[flag]}" for flag in ("-color_primaries", "-color_trc") if flag in options]
+    # FFmpeg 8.0 resets any other location to "left" when it converts to the encoder's format after the filters.
+    location, convert = options.get("-chroma_sample_location", "left"), ""
+    if location != "left":
+        described = run_command(["ffmpeg", "-hide_banner", "-h", "filter=setparams"]).stdout
+        if "chroma_location" in described:
+            params.append(f"chroma_location={location}")
+            convert = "format=yuv420p,"
     tags = tuple(arg for pair in options.items() for arg in pair)
-    return VideoColor(tags, hdr, ",setparams=" + ":".join(params) if params else "", x264_hdr)
+    return VideoColor(tags, hdr, f",{convert}setparams={':'.join(params)}" if params else "", x264_hdr)

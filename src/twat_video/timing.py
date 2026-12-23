@@ -76,7 +76,8 @@ def _timeline(source: Path, fps: float) -> tuple[int, bool]:
 
 
 def _reverse_filter(ext: str, color: VideoColor) -> list[str]:
-    args = ["-map", "0:v:0", "-vf", f"reverse,{EVEN_SIZE}", "-fps_mode", "passthrough"]
+    signal = "" if ext == ".gif" else color.frame_filter
+    args = ["-map", "0:v:0", "-vf", f"reverse,{EVEN_SIZE}{signal}", "-fps_mode", "passthrough"]
     if ext == ".gif":
         return args
     encoder = ["-c:v", "libvpx-vp9"] if ext == ".webm" else [

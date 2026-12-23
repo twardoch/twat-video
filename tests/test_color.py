@@ -17,6 +17,10 @@ _DISPLAY = "G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)
 def _clip(path: Path, tags: tuple[str, ...], *, hdr: bool = False) -> Path:
     level, primaries, transfer, matrix, location = tags
     params = f"setparams=range={level}:color_primaries={primaries}:color_trc={transfer}:colorspace={matrix}"
+    # FFmpeg 8.0 ignores the encoder option when the filter graph sets no location.
+    supported = subprocess.run(["ffmpeg", "-hide_banner", "-h", "filter=setparams"], capture_output=True, check=True)
+    if b"chroma_location" in supported.stdout:
+        params = f"format=yuv420p,{params}:chroma_location={location}"
     extra = ["-x264-params", f"mastering-display={_DISPLAY}:cll=1000,400"] if hdr else []
     subprocess.run([
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=96x64:r=5:d=12",

@@ -80,6 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Re-encoding with FFmpeg 8.0 keeps a chroma sample position other than left.
 - `sample-frames` measures short clips by decoding them, so the last sample never falls past the final frame.
 - Read named frame timestamps and durations even when ffprobe 6.1 returns both duration fields.
 - Use stream durations for `match`, `predub`, `sample-frames` and target-size encoding.
