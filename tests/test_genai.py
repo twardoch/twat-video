@@ -11,6 +11,7 @@ from twat.common.cli import run_cli
 
 import twat_video
 from twat_video import __main__ as cli
+from twat_video import genai
 
 
 @pytest.fixture
@@ -190,3 +191,25 @@ def test_query_checks_once_and_prints_files(api: SimpleNamespace, capsys: pytest
     assert args == ("mixed", "0007")
     assert str(kwargs["output"]) == "saved" and kwargs["overwrite"] is False
     assert capsys.readouterr().out == "a.mp4\nb.mp4\n"
+
+
+def test_backend_when_explicitly_empty_then_reject_instead_of_using_environment(
+    api: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TWAT_VIDEO_BACKEND", "motion")
+    with pytest.raises(genai.MissingBackendError):
+        genai.generate_video("sky", backend="")
+    api.generate.assert_not_called()
+
+
+def test_models_when_labelled_by_kind_or_tool_then_list_only_video_models(api: SimpleNamespace) -> None:
+    api.list_models.return_value = [
+        {"id": "a", "kind": "images"},
+        {"id": "b", "kind": "video"},
+        {"id": "c", "tool": "create-video"},
+        {"id": "d", "tool": "image-to-video"},
+        {"id": "e", "tool": "create-audio"},
+        {"id": "f", "tool": "create-image"},
+        {"id": "g"},
+    ]
+    assert genai.video_models("mixed") == ["b", "c", "d", "g"]

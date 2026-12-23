@@ -35,7 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generate video from text or a still image with `generate` and `animate`
   (`generate_video` and `animate_image` in Python). Select a backend with
   `--backend` or `TWAT_VIDEO_BACKEND`. The `genai` extra installs `twat-genai[all]>=3.0.0`.
-- Discover video backends and models with `backends` and `models`. Use `query`
+- Discover video backends and models with `backends` and `models`. Models that a backend labels as
+  image or audio are hidden. An empty `--backend` is an error. Use `query`
   to collect a pending job without submitting it again. Each command also has
   a standalone `twat-video-<verb>` script.
 - Verbs ported from personal video scripts: `half`, `mask-half`, `negate`, `shorten`, `in-out`,

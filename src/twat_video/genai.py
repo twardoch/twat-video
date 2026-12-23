@@ -37,10 +37,21 @@ def video_backends() -> dict[str, list[str]]:
 
 
 def _backend(backend: str | None) -> str:
-    if name := backend or os.getenv("TWAT_VIDEO_BACKEND"):
+    if name := os.getenv("TWAT_VIDEO_BACKEND") if backend is None else backend:
         return name
     msg = f"Choose --backend or set TWAT_VIDEO_BACKEND. Video backends: {', '.join(video_backends())}"
     raise MissingBackendError(msg)
+
+
+def _makes_video(model: dict[str, Any]) -> bool:
+    """Use whichever label the backend supplies. Unlabelled models are kept."""
+    operations = model.get("operations", model.get("operation"))
+    if operations is not None:
+        return not _VIDEO.isdisjoint([operations] if isinstance(operations, str) else operations)
+    if kind := model.get("kind"):
+        return "video" in kind.lower()
+    tool = model.get("tool", "").lower()
+    return "video" in tool or not ("image" in tool or "audio" in tool)
 
 
 def video_models(backend: str | None = None) -> list[str]:
@@ -49,14 +60,7 @@ def video_models(backend: str | None = None) -> list[str]:
     if name not in video_backends():
         msg = f"Not a video backend: {name}"
         raise ValueError(msg)
-    models = []
-    for model in _api().list_models(name):
-        operations = model.get("operations", model.get("operation"))
-        if isinstance(operations, str):
-            operations = [operations]
-        if operations is None or not _VIDEO.isdisjoint(operations):
-            models.append(model["id"])
-    return models
+    return [model["id"] for model in _api().list_models(name) if _makes_video(model)]
 
 
 def _options(**options: Any) -> dict[str, Any]:
