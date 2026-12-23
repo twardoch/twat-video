@@ -2,6 +2,7 @@
 # this_file: tests/test_ffmpeg.py
 
 import errno
+import json
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -42,6 +43,20 @@ def test_render_when_ffmpeg_fails_then_leaves_no_partial_output(tmp_path: Path) 
 def test_run_command_when_failing_then_raises_stderr() -> None:
     with pytest.raises(RuntimeError, match=r"exit code|No such"):
         run_command(["false"])
+
+
+@pytest.mark.parametrize(
+    ("program", "error"),
+    [("ffprobe", "No match for section 'frame_side_data'"), ("ffmpeg", "Unrecognized option 'fps_mode'.")],
+)
+def test_run_command_when_unsupported_feature_then_names_minimum_version(program: str, error: str) -> None:
+    with patch("twat_video.ffmpeg.subprocess.run") as run:
+        run.return_value.returncode = 1
+        run.return_value.stderr = error
+        with pytest.raises(RuntimeError, match=r"6\.1") as exc:
+            run_command([program])
+        assert error in str(exc.value)
+        run.assert_called_once()
 
 
 def test_parse_media_info_when_rotated_then_swaps_size() -> None:
@@ -165,3 +180,36 @@ def test_media_info_when_variable_rate_then_counts_the_timestamp_gap(tmp_path: P
     info = media_info(source, exact=True)
     assert info.frames == 25
     assert info.duration == pytest.approx(2)
+
+
+def test_display_span_when_frame_fields_vary_then_reads_them_by_name() -> None:
+    from twat_video.ffmpeg import _display_span
+
+    outputs = [
+        {
+            "frames": [
+                {"best_effort_timestamp_time": "1.0"},
+                {
+                    "pkt_duration_time": "0.04",
+                    "duration_time": "0.05",
+                    "best_effort_timestamp_time": "2.0",
+                    "side_data_list": [{}],
+                },
+            ]
+        },
+        {
+            "frames": [
+                {"best_effort_timestamp_time": "1.0"},
+                {"pkt_duration_time": "0.04", "best_effort_timestamp_time": "2.0"},
+            ]
+        },
+        {"frames": [{}, {"side_data_list": [{}]}]},
+    ]
+    with patch("twat_video.ffmpeg.run_command") as probe:
+        probe.return_value.stdout = json.dumps(outputs[0])
+        assert _display_span("clip.mp4", 25) == (2, 1.05)
+        probe.return_value.stdout = json.dumps(outputs[1])
+        assert _display_span("clip.mp4", 25) == (2, 1.04)
+        probe.return_value.stdout = json.dumps(outputs[2])
+        assert _display_span("clip.mp4", 25) == (2, 0.08)
+    assert probe.call_args.args[0][probe.call_args.args[0].index("-of") + 1] == "json"

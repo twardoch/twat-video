@@ -31,13 +31,18 @@ PRESETS: dict[str, Preset] = {
 }
 
 
-def video_bitrate(size_mb: float, duration: float, audio_kbps: int) -> int:
+def video_bitrate(size_mb: float, duration: float, audio_kbps: float, audio_duration: float | None = None) -> int:
     """Video kbit/s that fits `size_mb` (MiB) after audio and ~2% container overhead."""
     if size_mb <= 0 or duration <= 0:
         msg = "target size and duration must be positive"
         raise ValueError(msg)
-    total = size_mb * 8 * 1024 * 0.98 / duration * 1.024
-    rate = int(total - audio_kbps)
+    if audio_duration is None:
+        audio_duration = duration
+    if audio_kbps and audio_duration <= 0:
+        msg = "target size requires a known audio duration"
+        raise ValueError(msg)
+    available_kbits = size_mb * 1024**2 * 8 * 0.98 / 1000 - audio_kbps * audio_duration
+    rate = int(available_kbits / duration)
     if rate < 10:  # noqa: PLR2004
         msg = f"{size_mb:g} MiB is too small for {duration:.1f}s of video"
         raise ValueError(msg)
@@ -106,17 +111,24 @@ def encode_video(
     output = Path(output_path or source.with_name(f"{source.stem}_{codec}.mp4"))
     check_output(output, [source], overwrite=overwrite)
     sizing = target_size is not None
-    info = media_info(source, exact=sizing) if sizing or source.is_file() else None
+    info = None
+    if sizing or source.is_file():
+        info = media_info(source, need_duration=sizing, need_audio_duration=sizing and audio != "none")
     sound = audio_args(audio, info.audio_codec if info else "", audio_bitrate)
     head = ["-i", str(source), "-map", "0:v:0", "-map", "0:a:0?"]
     tail = [*sound, "-movflags", "+faststart"]
     bitrate = None
     if target_size is not None:
         assert info is not None  # noqa: S101
-        kbps = int(str(audio_bitrate).rstrip("kK")) if info.has_audio and audio != "none" else 0
-        bitrate = video_bitrate(target_size, info.require_duration(), kbps)
+        kbps = 0.0
         if info.has_audio and audio != "none":
+            rate = str(audio_bitrate)
+            kbps = int(rate[:-1]) if rate.endswith(("k", "K")) else int(rate) / 1000
+            if kbps <= 0:
+                msg = "target size requires a positive audio bitrate"
+                raise ValueError(msg)
             tail = ["-c:a", "aac", "-b:a", audio_bitrate, "-movflags", "+faststart"]
+        bitrate = video_bitrate(target_size, info.require_duration(), kbps, info.audio_duration)
     args = [*head, *video_args(preset, bitrate=bitrate), *tail]
     if bitrate and codec != "av1":
         with nullcontext(".") if dry_run else tempfile.TemporaryDirectory() as tmp:

@@ -96,7 +96,7 @@ def sample_frames(
         raise ValueError(msg)
     source = Path(input_path)
     folder = Path(output_dir) if output_dir else source.parent
-    duration = media_info(source, exact=True).require_duration()
+    duration = media_info(source, need_duration=True).require_duration()
     targets = [folder / f"{source.stem}-{i:02d}.{ext}" for i in range(1, count + 1)]
     for target in targets:
         check_output(target, [source], overwrite=overwrite)

@@ -61,8 +61,10 @@ def split_parts(
         check_output(target, [source], overwrite=overwrite)
     results = []
     for (start, end), target in zip(bounds, targets, strict=True):
-        video = f"trim=start_frame={start}:end_frame={end},setpts=PTS-STARTPTS,{EVEN_SIZE}"
-        args = ["-i", str(source), "-vf", video, "-crf", "18"]
+        video = f"trim=start_frame={start}:end_frame={end},{EVEN_SIZE}"
+        args = ["-i", str(source), "-vf", video, "-crf", "18", "-fps_mode", "passthrough"]
+        # Rebase packets after encoding. FFmpeg 7.0's setpts filter clears the last frame's duration.
+        args += ["-bsf:v", "setts=pts=PTS-STARTPTS:dts=DTS-STARTPTS"]
         if info.has_audio:
             span = f"atrim={start / info.fps:.6f}:{end / info.fps:.6f},asetpts=PTS-STARTPTS"
             args += ["-af", span, "-b:a", "192k"]

@@ -2,7 +2,7 @@
 
 FFmpeg-based video tools for the [twat](https://pypi.org/project/twat/) plugin ecosystem: one command per chore, instead of another half-remembered `ffmpeg` incantation.
 
-Needs `ffmpeg` and `ffprobe` on `PATH`, and Python 3.12 or later.
+Requires Python 3.12 or later and FFmpeg 6.1 or newer, with both `ffmpeg` and `ffprobe` on `PATH`.
 
 ## Install
 
@@ -63,7 +63,7 @@ Input aliases are rejected even with `--overwrite`. To repair subtitles in place
 | `first-last` | Save the first and last frames |
 | `sample-frames` | Save N evenly spaced frames |
 | `apng` | Looping 1, 2 or 4-bit APNG |
-| `encode` | h265, h264 or av1 by CRF or target size (MiB). Target size excludes `--audio copy` |
+| `encode` | h265, h264 or av1 by CRF or target size (MiB). Target size reserves 2% for the container and budgets for the full audio track. It excludes `--audio copy` |
 | `extract-subtitles` | Text subtitle tracks to SRT, e.g. `--lang en,fr` or `--lang english` |
 | `fix-srt` | Repair overlapping or too-short cues |
 | `match` | Rename videos after their visually closest reference |

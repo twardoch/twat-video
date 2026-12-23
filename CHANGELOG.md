@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Require FFmpeg and ffprobe 6.1 or newer. Unsupported frame metadata and frame sync options
+  now report the minimum version.
 - Python 3.12 or later. All entry points use the shared launcher from `twat>=3.0.0`.
   Use full options except `-h`. Unknown or repeated options fail before dispatch.
   Help never runs the command. Paths stay literal and booleans accept only true or false (any case).
@@ -72,6 +74,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Read named frame timestamps and durations even when ffprobe 6.1 returns both duration fields.
+- Use stream durations for `match`, `predub`, `sample-frames` and target-size encoding.
+  Decode only tracks with missing or ambiguous timing when calculating durations.
+- Deduct the full audio track at the requested bitrate and 2% container overhead before
+  allocating the video bitrate. Reject targets too small for both tracks.
+- Keep the decoded frame count in `split-parts` across timestamp gaps, including the final frame on FFmpeg 7.0.
 - Keep video and container duration separate. `probe` reports an unknown video duration as
   `null`. `predub`, `match`, `sample-frames` and target-size encoding use displayed video timing.
 - Preserve colour tags and supported static HDR metadata across reverse chunks, frame dropping

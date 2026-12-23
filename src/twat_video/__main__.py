@@ -13,7 +13,7 @@ from twat.common.cli import error, run_cli
 
 import twat_video as video
 from twat_video import genai
-from twat_video.ffmpeg import video_duration
+from twat_video.ffmpeg import stream_duration
 
 
 def _show(result: object) -> object:
@@ -72,13 +72,13 @@ def version() -> str:
 def backends() -> None:
     """List video backends and their supported operations."""
     for name, operations in genai.video_backends().items():
-        print(name, *operations)
+        sys.stdout.write(" ".join([name, *operations]) + "\n")
 
 
 def models(backend: str | None = None) -> None:
     """List video models for a backend or TWAT_VIDEO_BACKEND."""
     for model in genai.video_models(backend):
-        print(model)
+        sys.stdout.write(f"{model}\n")
 
 
 def probe(path: str, *, dry_run: bool = False) -> str | video.CommandResult:
@@ -87,7 +87,7 @@ def probe(path: str, *, dry_run: bool = False) -> str | video.CommandResult:
     if isinstance(result, video.CommandResult):
         return result
     for stream in result.get("streams", []):
-        if stream.get("codec_type") == "video" and video_duration(stream, result) is None:
+        if stream.get("codec_type") == "video" and stream_duration(stream, result) is None:
             stream["duration"] = None
             stream.pop("duration_ts", None)
     return json.dumps(result)

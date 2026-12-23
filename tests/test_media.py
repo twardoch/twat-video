@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from itertools import pairwise
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -137,6 +138,49 @@ def test_encode_video_when_discarding_long_mkv_audio_then_budgets_for_picture(tm
         assert result.command[result.command.index("-b:v") + 1] == f"{video_bitrate(1, 1, 0)}k"
 
 
+def test_encode_video_when_audio_exceeds_target_then_refuses_before_first_pass(tmp_path: Path) -> None:
+    from conftest import make_ramp
+
+    source = make_ramp(tmp_path / "long.mkv", seconds=1, audio_seconds=4)
+    with pytest.raises(ValueError, match="too small"):
+        encode_video(source, codec="h264", target_size=0.05, dry_run=True)
+
+
+@pytest.mark.parametrize(("picture", "sound"), [(1, 4), (4, 1)])
+def test_encode_video_when_tracks_differ_then_budgets_for_each_length(tmp_path: Path, picture: int, sound: int) -> None:
+    from conftest import make_ramp
+
+    source = make_ramp(tmp_path / "clip.mp4", seconds=picture, audio_seconds=sound)
+    passes = encode_video(source, codec="h264", target_size=1, audio_bitrate="64k", dry_run=True)
+    expected = int((1024**2 * 8 * 0.98 / 1000 - 64 * sound) / picture)
+    assert isinstance(passes, list)
+    for result in passes:
+        assert result.command[result.command.index("-b:v") + 1] == f"{expected}k"
+
+
+def test_encode_video_when_mkv_audio_is_short_then_excludes_silent_tail(tmp_path: Path) -> None:
+    from conftest import make_ramp
+
+    source = make_ramp(tmp_path / "short.mkv", seconds=4, audio_seconds=1)
+    passes = encode_video(source, codec="h264", target_size=0.05, dry_run=True)
+    assert isinstance(passes, list)
+    rate = passes[0].command[passes[0].command.index("-b:v") + 1]
+    assert int(rate.removesuffix("k")) == pytest.approx(70, abs=2)  # AAC priming varies by version
+
+
+def test_encode_video_when_audio_rate_in_bits_then_same_budget_as_kilobits(clips: dict) -> None:
+    source = clips["sound"]
+    passes = encode_video(source, target_size=1, audio_bitrate="64000", dry_run=True)
+    assert isinstance(passes, list)
+    assert f"{video_bitrate(1, 1, 64)}k" in passes[0].command
+
+
+@pytest.mark.parametrize("rate", ["0k", "-1k"])
+def test_encode_video_when_audio_rate_not_positive_then_refuses_budget(clips: dict, rate: str) -> None:
+    with pytest.raises(ValueError, match="audio bitrate"):
+        encode_video(clips["sound"], target_size=1, audio_bitrate=rate, dry_run=True)
+
+
 def test_encode_helpers_when_edge_values_then_checked() -> None:
     assert video_bitrate(10, 60, 128) == 1242
     assert audio_args("auto", "aac", "96k") == ["-c:a", "copy"]
@@ -235,6 +279,26 @@ def test_match_when_visual_match_then_renamed_without_clobbering(tmp_path: Path,
     assert (source / "clip7.mp4").exists()
     match(source, refs)
     assert [p.name for p in source.iterdir()] == ["pattern.mp4"]
+
+
+@pytest.mark.parametrize("verb", ["match", "predub", "sample-frames", "encode"])
+def test_duration_when_mp4_has_stream_length_then_skips_full_decode(tmp_path: Path, clips: dict, verb: str) -> None:
+    from twat_video import predub
+
+    source = clips["sound"]
+    with patch("twat_video.ffmpeg._display_span", side_effect=AssertionError("decoded a timed MP4")):
+        if verb == "match":
+            refs = tmp_path / "refs"
+            refs.mkdir()
+            shutil.copy(source, tmp_path / "input.mp4")
+            shutil.copy(source, refs / "pattern.mp4")
+            assert "would rename" in match(tmp_path, refs, dry_run=True)
+        elif verb == "predub":
+            predub(source, clips["tone"], dry_run=True)
+        elif verb == "sample-frames":
+            sample_frames(source, dry_run=True)
+        else:
+            encode_video(source, target_size=1, dry_run=True)
 
 
 def test_match_when_mkv_audio_outlasts_picture_then_renames(tmp_path: Path) -> None:

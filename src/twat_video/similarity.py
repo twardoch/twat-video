@@ -25,7 +25,7 @@ def _numpy() -> Any:
 def middle_frame(path: Path) -> Any:
     """The middle frame as small RGB floats; steadier than titles or credits."""
     np = _numpy()
-    duration = media_info(path, exact=True).require_duration()
+    duration = media_info(path, need_duration=True).require_duration()
     command = [
         "ffmpeg", "-v", "error", "-nostdin", "-ss", f"{duration / 2:.3f}",
         "-i", file_arg(path), "-map", "0:v:0", "-frames:v", "1",

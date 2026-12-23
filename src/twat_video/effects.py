@@ -130,7 +130,7 @@ def ken_burns(
     """
     source = Path(input_path)
     width, height = (int(part) for part in str(size).split("x"))
-    audio_duration = media_info(audio).audio_duration if audio else 0
+    audio_duration = media_info(audio, need_audio_duration=True).audio_duration if audio else 0
     if duration is None and audio:
         duration = audio_duration
     if source.is_dir():

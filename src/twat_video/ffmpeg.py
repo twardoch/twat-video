@@ -62,6 +62,8 @@ def run_command(command: Sequence[str], *, dry_run: bool = False) -> CommandResu
     )
     if completed.returncode != 0:
         msg = completed.stderr.strip() or f"command failed with exit code {completed.returncode}"
+        if "No match for section 'frame_side_data'" in msg or "Unrecognized option 'fps_mode'" in msg:
+            msg = f"FFmpeg and ffprobe 6.1 or newer are required. {msg}"
         raise RuntimeError(msg)
     return CommandResult(cmd, completed.returncode, completed.stdout, completed.stderr)
 
@@ -131,19 +133,20 @@ def _rate(value: str) -> float:
     return float(top) / float(bottom or 1) if float(bottom or 1) else 0.0
 
 
-def video_duration(stream: dict[str, Any], data: dict[str, Any]) -> float | None:
+def stream_duration(stream: dict[str, Any] | None, data: dict[str, Any]) -> float | None:
     """Reject the container duration ffprobe can infer for short Matroska tracks."""
-    duration = stream.get("duration")
+    duration = (stream or {}).get("duration")
     if duration is None or duration in {"N/A", ""}:
         return None
     container = data.get("format", {})
     if (
         "matroska" in container.get("format_name", "")
         and duration == container.get("duration")
-        and any(s.get("codec_type") == "audio" for s in data["streams"])
+        and len(data["streams"]) > 1
     ):
         return None
-    return float(duration)
+    seconds = float(duration)
+    return seconds if seconds > 0 else None
 
 
 def parse_media_info(data: dict[str, Any]) -> MediaInfo:
@@ -162,45 +165,53 @@ def parse_media_info(data: dict[str, Any]) -> MediaInfo:
     return MediaInfo(
         width=width,
         height=height,
-        duration=video_duration(video, data) if video else None,
+        duration=stream_duration(video, data),
         fps=rate,
         frames=frames,
         has_video=video is not None,
         has_audio=audio is not None,
-        audio_duration=float((audio or {}).get("duration") or data.get("format", {}).get("duration") or 0),
+        audio_duration=stream_duration(audio, data) or 0.0,
         audio_codec=(audio or {}).get("codec_name", ""),
     )
 
 
-def _display_span(path: str | Path, fps: float) -> tuple[int, float | None]:
+def _display_span(path: str | Path, fps: float, stream: str = "v:0") -> tuple[int, float | None]:
     """Count displayed frames and time their span, including variable-rate gaps."""
     result = run_command([
-        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "ffprobe", "-v", "error", "-select_streams", stream, "-show_entries",
         "frame=best_effort_timestamp_time,duration_time,pkt_duration_time:frame_side_data=",
-        "-of", "csv=p=0", file_arg(path),
+        "-of", "json", file_arg(path),
     ])  # fmt: skip
-    rows = result.stdout.splitlines()
-    if not rows:
+    frames = json.loads(result.stdout).get("frames", [])
+    if not frames:
         return 0, None
-    first = rows[0].partition(",")[0]
-    last, _, length = rows[-1].partition(",")
-    if "N/A" in (first, last):
-        return len(rows), len(rows) / fps if fps else None
+    first = frames[0].get("best_effort_timestamp_time")
+    last = frames[-1].get("best_effort_timestamp_time")
+    if not first or not last or "N/A" in (first, last):
+        return len(frames), len(frames) / fps if fps else None
+    length = frames[-1].get("duration_time")
+    if not length or length == "N/A":
+        length = frames[-1].get("pkt_duration_time")
     tail = float(length) if length and length != "N/A" else 0
     if not tail and fps:
         tail = 1 / fps
-    return len(rows), float(last) - float(first) + tail if tail else None
+    return len(frames), float(last) - float(first) + tail if tail else None
 
 
-def media_info(path: str | Path, *, exact: bool = False) -> MediaInfo:
-    """Probe metadata. Decode displayed frames only for frame-based operations."""
+def media_info(
+    path: str | Path, *, exact: bool = False, need_duration: bool = False, need_audio_duration: bool = False
+) -> MediaInfo:
+    """Decode only for exact frame counts or missing requested stream durations."""
     if not Path(path).is_file():
         msg = f"input file not found: {path}"
         raise FileNotFoundError(msg)
     data = ffprobe_json(path)
     assert isinstance(data, dict)  # noqa: S101  # not a dry run
     info = parse_media_info(data)
-    if exact and info.has_video:
+    if info.has_video and (exact or (need_duration and info.duration is None)):
         frames, duration = _display_span(path, info.fps)
-        return replace(info, frames=frames, duration=duration)
+        info = replace(info, frames=frames, duration=duration)
+    if need_audio_duration and info.has_audio and not info.audio_duration:
+        _, duration = _display_span(path, 0, "a:0")
+        info = replace(info, audio_duration=duration or 0.0)
     return info
