@@ -79,6 +79,17 @@ Input aliases are rejected even with `--overwrite`. To repair subtitles in place
 `reverse` uses temporary disk space for lossless chunks and checks the decoded frame count before publishing.
 GIFs, variable frame rates and unreliable timestamps trigger a warning because the whole video must fit in memory.
 
+## Keep every frame
+
+Phone clips, screen recordings and cut videos often hold one frame for longer than the others. Every command that
+re-encodes keeps each frame at its own time, or stops and says why it cannot.
+
+- MP4, MOV, MKV, WebM, M4V, WMV, AVI, TS and FLV store the pause.
+- MXF, MPG, VOB and OGV need frames of equal length, so the held frame is repeated. `reverse`, `shorten`, `split-parts`
+  and `predub` cannot do that and fail. So does `encode --compare`.
+- MPG holds at most 60 frames a second unless you `encode` it with H.264 or H.265.
+- `concat` and `merge-by-gap` use the frame rate of the first clip, and say how many frames of a faster clip are left out.
+
 ## Process a folder
 
 These commands process a folder in filename order. Symbolic links are skipped. If a file fails,

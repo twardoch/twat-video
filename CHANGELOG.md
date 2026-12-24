@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `predub` count frames and fail with an explanation instead, as does `encode --compare`. So does a clip that no
   common rate fits, and MPEG-1 in MPG above 60 frames a second, of which FFmpeg dropped the rest without a word.
 
+### Documentation
+
+- `AGENTS.md` describes the layout, rules, checks and release of this package.
+- Finished and outdated entries are gone from the planning files.
+
 ## [3.0.2] - 2026-12-23
 
 ### Fixed

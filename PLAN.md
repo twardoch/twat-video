@@ -1,7 +1,17 @@
+---
+this_file: PLAN.md
+---
+
 # Plan
 
-`twat_video` holds non-AI video tools on FFmpeg; inference lives in `twat_genai`.
+`twat_video` holds the video tools that need only FFmpeg. AI work lives in `twat_genai`.
 
-## Completed
+## MXF with short sound
 
-- Video generation, animation, discovery and job collection use the public `twat_genai` API.
+FFmpeg writes only complete blocks of picture and sound, so a clip with 8 s of picture and 7 s of PCM sound loses
+the last second of picture. Pad the sound, or compare the frame counts and fail.
+
+## Gap colour in irregular joins
+
+Very irregular clips are joined without a common frame rate, and `drawbox` paints their gaps with BT.601. Convert
+the colour for BT.709 clips, or paint with the `color` source as ordinary joins do.

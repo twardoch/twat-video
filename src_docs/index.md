@@ -3,12 +3,12 @@
 
 FFmpeg-based video tools for the [twat](https://pypi.org/project/twat/) plugin ecosystem: one command per chore, instead of another half-remembered `ffmpeg` incantation.
 
-Needs `ffmpeg` and `ffprobe` on `PATH`, and Python 3.12 or later.
+Needs FFmpeg 6.1 or newer, with `ffmpeg` and `ffprobe` on `PATH`, and Python 3.12 or later.
 
 ## Install
 
 ```bash
-uv pip install twat-video            # core: only `fire`
+uv pip install twat-video            # includes twat 3
 uv pip install 'twat-video[all]'     # every extra
 ```
 
@@ -68,6 +68,17 @@ Every verb accepts `--help`. FFmpeg verbs accept `--dry-run`, which prints the c
 | `backends`, `models` | List video backends or the models for one backend |
 | `query` | Check a job once and save any finished videos |
 | `version` | Print the version |
+
+## Keep every frame
+
+Phone clips, screen recordings and cut videos often hold one frame for longer than the others. Every command that
+re-encodes keeps each frame at its own time, or stops and says why it cannot.
+
+- MP4, MOV, MKV, WebM, M4V, WMV, AVI, TS and FLV store the pause.
+- MXF, MPG, VOB and OGV need frames of equal length, so the held frame is repeated. `reverse`, `shorten`, `split-parts`
+  and `predub` cannot do that and fail. So does `encode --compare`.
+- MPG holds at most 60 frames a second unless you `encode` it with H.264 or H.265.
+- `concat` and `merge-by-gap` use the frame rate of the first clip, and say how many frames of a faster clip are left out.
 
 ## From Python
 
