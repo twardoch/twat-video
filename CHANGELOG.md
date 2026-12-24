@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.3] - 2026-12-24
+
 ### Fixed
 
 - `split-parts` and `concat --window` cut the sound where the pictures are cut in clips with a held frame or
